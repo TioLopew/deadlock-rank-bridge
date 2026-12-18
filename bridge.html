@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=14b9ac2b9c"></script><script src="playstyle.js?v=fa25c43dfd"></script><script src="pvdata.js?v=ea8caacb94"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=14b9ac2b9c"></script><script src="playstyle.js?v=fa25c43dfd"></script><script src="pvdata.js?v=68ba5cb272"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -560,9 +560,16 @@ var jobs = {
 		Promise.all([stats, history, progress, board]).then(function () { job.send({ k: "done" }, 1); });
 	},
 
+	// a match the game's post-game table showed (id, a: { account: [k, d, a, souls, [item ids]] }): kept for the profile
+	cap: function (job) {
+		var a = null;
+		try { a = JSON.parse(job.P.get("a") || "null"); } catch (e) { a = null; }
+		job.send({ k: "cap", d: DLRPV.keepCap(job.P.get("id"), a) }, 1);
+	},
+
 	// The mod's profile page as the game draws it (dlr_pv.js): one part per job (pvdata.js has what each carries).
 	//   part=mh&hero=&mode=&res=&season=&from=&n=&wait=   summary of the whole history, then the filtered rows from..from+n
-	//   part=b&ids=<match ids>                         final builds of those matches
+	//   part=b&ids=<match ids> | part=one&ids=         final builds of those matches
 //   part=items&lang=&ids=<item ids>                 the shop's cards of those items
 	//   part=heroes&season=&mode= | part=mates&side=&season= | part=style | part=stats&hero= | part=rh&season=
 	pv: function (job) {
@@ -598,6 +605,14 @@ var jobs = {
 		} else if (part === "b") {
 			var ids = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 20);
 			DLRPV.builds(acc, ids).then(function (out) { job.sendMap("b", out, 1); }, fail);
+		} else if (part === "one") {
+			// matches the answer above lacks, looked for one by one: each is sent as it comes, with its numbers
+			// (k "x": id -> [k, d, a, souls])
+			var lack = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 20);
+			DLRPV.moreBuilds(acc, lack, function (b, x) {
+				job.sendMap("b", b, 0);
+				job.sendMap("x", x, 0);
+			}).then(function () { job.send({ k: "done" }, 1); }).catch(fail);
 		} else if (part === "items") {
 			// the shop's cards of some items (part=items&lang=&ids=)
 			var iids = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 60);
