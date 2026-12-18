@@ -277,7 +277,7 @@ var DLRPV = (function () {
 		var nat = natives(acc);
 		if (!nat.length) return list;
 		// (start times by hero: the history's and the ones added, so one match the game showed twice is added once)
-		var ids = {}, starts = {}, add = [], byId = {};
+		var ids = {}, starts = {}, add = [], byId = {}, kept = caps();
 		function near(hero, t) {
 			var s = starts[hero] || [];
 			for (var i = 0; i < s.length; i++) if (Math.abs(s[i] - t) <= 120) return true;
@@ -298,7 +298,10 @@ var DLRPV = (function () {
 			if (near(n[1], n[2])) return;
 			if (n[0]) ids[n[0]] = 1;
 			(starts[n[1]] || (starts[n[1]] = [])).push(n[2]);
-			add.push([n[0] || -n[2], n[1], n[2], n[3], lp ? 1 : n[4], n[5], n[6], null, null, null, n[7] || 0, 0, 0, null, 0, 0, 0, 0, 1, lp]);
+			// (its post-game table was seen, or it was fetched by itself: its numbers are known after all)
+			var c = n[0] && kept[n[0]] && kept[n[0]].a ? kept[n[0]].a[acc] : null;
+			add.push([n[0] || -n[2], n[1], n[2], n[3], lp ? 1 : n[4], n[5], n[6], c ? c[0] : null, c ? c[1] : null, c ? c[2] : null,
+				n[7] || (c ? c[3] : 0), 0, 0, null, 0, 0, 0, 0, c ? 2 : 1, lp]);
 		});
 		if (!add.length) return list;
 		return list.concat(add).sort(function (a, b) { return b[M.t] - a[M.t]; });
@@ -367,7 +370,7 @@ var DLRPV = (function () {
 
 	// a row as the game draws it: [match id, hero, start, duration, mode code, win, k, d, a, souls, rank gain (null:
 	// none), note (0, 1 placement, 2 demotion protection, n >= 3: ranked win streak of n), left the match, from the
-	// game only (1: no kills / deaths / assists known)]
+	// game only (1: no kills / deaths / assists known, 2: they are)]
 	function row(m, st) {
 		var note = 0;
 		if (m[M.mode] === 4 && m[M.delta] !== null) {
@@ -376,7 +379,7 @@ var DLRPV = (function () {
 			else if (m[M.delta] > 0 && st[m[M.id]] >= 3) note = st[m[M.id]];
 		}
 		return [m[M.id], m[M.hero], m[M.t], m[M.dur], modeCode(m), m[M.win], m[M.k], m[M.d], m[M.a], m[M.nw],
-			m[M.mode] === 4 ? m[M.delta] : null, note, m[M.left], m[M.nat] ? 1 : 0];
+			m[M.mode] === 4 ? m[M.delta] : null, note, m[M.left], m[M.nat] || 0];
 	}
 
 	function smurf(list, g) {
@@ -434,17 +437,147 @@ var DLRPV = (function () {
 			(list || []).forEach(function (m) {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
 				if (!pl) return;
-				var own = (pl.items || []).filter(function (it) { return it.item_id && !it.sold_time_s && it.game_time_s > 0; })
-					.sort(function (a, b) { return a.game_time_s - b.game_time_s; });
-				var seen = {}, b = [];
-				own.forEach(function (it) { if (!seen[it.item_id]) { seen[it.item_id] = 1; b.push(it.item_id); } });
-				out[m.match_id] = kept[acc + ":" + m.match_id] = b.slice(-BUILD_MAX);
+				out[m.match_id] = kept[acc + ":" + m.match_id] = finalItems(pl.items);
 			});
 			var keys = Object.keys(kept);
 			if (keys.length > 600) keys.slice(0, keys.length - 600).forEach(function (k) { delete kept[k]; });
 			DLRPage.write(BUILDS_KEY, { m: kept });
 			return out;
-		}, function () { return out; });
+		}, function () { return out; }).then(function () {
+			// (not in deadlock-api's answer: what the game's own post-game table told)
+			want.forEach(function (id) {
+				var c = capOf(id, acc);
+				if (!(out[id] && out[id].length) && c && c[4] && c[4].length) out[id] = c[4];
+			});
+			return out;
+		});
+	}
+
+	// ---------- matches the client showed, matches fetched one by one ----------
+	// { <match id>: { t: kept at, a: { <account>: [kills, deaths, assists, souls, [item ids]] } } }, the CAPS_MAX newest:
+	// from the game's post-game table (bridge job "cap") and from single() below. A match deadlock-api's history or
+	// metadata lacks gets its numbers and items from here (withNatives, builds).
+	var CAPS_KEY = "dlr_pv_caps", CAPS_MAX = 250;
+	function caps() {
+		try {
+			var e = JSON.parse(localStorage.getItem(CAPS_KEY) || "null");
+			return e && e.m && typeof e.m === "object" ? e.m : {};
+		} catch (x) { return {}; }
+	}
+	function capOf(id, acc) {
+		var m = caps()[id];
+		return m && m.a && Array.isArray(m.a[acc]) ? m.a[acc] : null;
+	}
+	function num(x) { return Math.max(0, Math.round(Number(x) || 0)); }
+	// full: from deadlock-api's metadata, everyone's items in it (a post-game table never takes its place)
+	function keepCap(id, players, full) {
+		if (!/^\d{6,12}$/.test(String(id)) || !players || typeof players !== "object") return 0;
+		var all = caps(), old = all[id] ? all[id].a : {}, a = {}, n = 0;
+		if (all[id] && all[id].f && !full) return Object.keys(old).length;
+		Object.keys(players).slice(0, 24).forEach(function (acc) {
+			var p = players[acc];
+			if (!/^\d+$/.test(acc) || !Array.isArray(p) || p.length < 4) return;
+			var items = (Array.isArray(p[4]) ? p[4] : []).map(num).filter(Boolean).slice(-BUILD_MAX);
+			// (a table read again without the items: the ones known stay)
+			if (!items.length && old[acc] && old[acc][4]) items = old[acc][4];
+			a[acc] = [num(p[0]), num(p[1]), num(p[2]), num(p[3]), items];
+			n++;
+		});
+		if (!n) return 0;
+		all[id] = { t: Date.now(), a: a };
+		if (full) all[id].f = 1;
+		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; }), keep = CAPS_MAX;
+		ids.slice(keep).forEach(function (k) { delete all[k]; });
+		// (the storage full: fewer of them)
+		for (; keep >= 10; keep = Math.floor(keep / 2)) {
+			ids.slice(keep).forEach(function (k) { delete all[k]; });
+			try { localStorage.setItem(CAPS_KEY, JSON.stringify({ m: all })); return n; } catch (x) { }
+		}
+		return 0;
+	}
+
+	// bought order, sold ones left out, each once
+	function finalItems(items) {
+		var seen = {}, b = [];
+		(items || []).filter(function (it) { return it.item_id && !it.sold_time_s && it.game_time_s > 0; })
+			.sort(function (x, y) { return x.game_time_s - y.game_time_s; })
+			.forEach(function (it) { if (!seen[it.item_id]) { seen[it.item_id] = 1; b.push(it.item_id); } });
+		return b.slice(-BUILD_MAX);
+	}
+
+	// Matches the bulk answer lacks, asked for one by one (/v1/matches/<id>/metadata, ~1 MB each): first what
+	// deadlock-api has in its own store; then, for the newest, letting it fetch the match from Steam, which it allows
+	// twice an hour per address (STEAM_PER_H; the times asked are kept, so a restart does not ask more). Fetched once, the match is in
+	// deadlock-api for everyone, and its players' numbers and items are kept here. onOne(id) after each that came.
+	var ONE_KEY = "dlr_pv_one", STEAM_PER_H = 2, ONE_MISS_MS = 6 * 3600 * 1000, ONE_PER_JOB = 6, STEAM_MAX_AGE_S = 14 * 86400;
+	function oneState() {
+		try {
+			var s = JSON.parse(localStorage.getItem(ONE_KEY) || "null") || {};
+			return { miss: s.miss || {}, steam: Array.isArray(s.steam) ? s.steam : [] };
+		} catch (x) { return { miss: {}, steam: [] }; }
+	}
+	function saveOne(s) {
+		var now = Date.now();
+		Object.keys(s.miss).forEach(function (k) { if (now - s.miss[k] > ONE_MISS_MS) delete s.miss[k]; });
+		s.steam = s.steam.filter(function (t) { return now - t < 3600 * 1000; });
+		try { localStorage.setItem(ONE_KEY, JSON.stringify(s)); } catch (x) { }
+	}
+	function single(ids, startOf, onOne) {
+		var full = {}, all = caps();
+		for (var k in all) if (Object.prototype.hasOwnProperty.call(all, k) && all[k].f) full[k] = 1;
+		// (fetched before: whatever is not there is not in the match)
+		ids = ids.filter(function (id) { return /^\d{6,12}$/.test(String(id)) && !full[id] && startOf(id); }).sort(function (a, b) { return b - a; });
+		function take(id) {
+			return function (d) {
+				var mi = d && d.match_info, players = {};
+				((mi && mi.players) || []).forEach(function (p) {
+					if (p.account_id) players[p.account_id] = [p.kills, p.deaths, p.assists, p.net_worth, finalItems(p.items)];
+				});
+				if (!keepCap(id, players, true)) return Promise.reject("empty");
+				onOne(id);
+			};
+		}
+		var s = oneState(), now = Date.now(), left = [];
+		var stored = ids.filter(function (id) { return !(now - (s.miss[id] || 0) < ONE_MISS_MS); }).slice(0, ONE_PER_JOB);
+		return Promise.all(stored.map(function (id) {
+			return DLRPage.get("/v1/matches/" + id + "/metadata?disable_steam=true", "one").then(take(id)).catch(function () { left.push(id); });
+		})).then(function () {
+			// (those deadlock-api's store did not have now or a while ago)
+			var s2 = oneState(), t = Date.now();
+			left.forEach(function (id) { s2.miss[id] = t; });
+			saveOne(s2);
+			var free = Math.max(0, STEAM_PER_H - s2.steam.length);
+			var ask = ids.filter(function (id) {
+				var st = startOf(id);
+				return s2.miss[id] && !full[id] && st && t / 1000 - st < STEAM_MAX_AGE_S;
+			}).slice(0, free);
+			if (!ask.length) return;
+			ask.forEach(function () { s2.steam.push(t); });
+			saveOne(s2);
+			return Promise.all(ask.map(function (id) {
+				return DLRPage.get("/v1/matches/" + id + "/metadata", "onesteam").then(take(id)).catch(function () { });
+			}));
+		});
+	}
+	// start times of a player's matches known here (not bots or lobbies: deadlock-api has none of those): id -> unix s
+	function starts(acc) {
+		return history(acc, false).then(function (h) { return h.d; }, function () { return []; }).then(function (list) {
+			var by = {};
+			withNatives(acc, list).forEach(function (m) { if ([1, 4, 8].indexOf(m[M.mode]) >= 0) by[m[M.id]] = m[M.t]; });
+			return by;
+		});
+	}
+	// the builds of these matches that builds() did not find; onMore({ id: items }, { id: [k, d, a, souls] }) as they come
+	function moreBuilds(acc, ids, onMore) {
+		return starts(acc).then(function (by) {
+			return single(ids, function (id) { return by[id] || 0; }, function (id) {
+				var c = capOf(id, acc), b = {}, x = {};
+				if (!c) return;
+				b[id] = c[4];
+				x[id] = c.slice(0, 4);
+				onMore(b, x);
+			});
+		});
 	}
 
 	// ---------- item cards ----------
@@ -696,7 +829,7 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
 		stats: stats, mates: mates, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
