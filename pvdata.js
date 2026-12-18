@@ -426,10 +426,12 @@ var DLRPV = (function () {
 	// kept under "dlr_pv_builds" (profile.html's)
 	var BUILDS_KEY = "dlr_pv_builds2", BUILD_MAX = 24;
 	function builds(acc, ids) {
-		var kept = (DLRPage.read(BUILDS_KEY, 7 * DAYMS) || {}).m || {}, out = {}, want = [];
+		var kept = (DLRPage.read(BUILDS_KEY, 7 * DAYMS) || {}).m || {}, mvp = mvpStore(), out = {}, want = [];
 		ids.forEach(function (id) {
 			var b = kept[acc + ":" + id];
-			if (b) out[id] = b; else want.push(id);
+			if (b) out[id] = b;
+			// (a build kept before the mod knew of MVPs: the match once more, for that)
+			if (!b || mvp[acc + ":" + id] === undefined) want.push(id);
 		});
 		if (!want.length) return Promise.resolve(out);
 		return api("/v1/matches/metadata?match_ids=" + want.slice(0, 20).join(",") + "&include_player_items=true&include_player_info=true&include_info=false" +
@@ -438,10 +440,14 @@ var DLRPV = (function () {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
 				if (!pl) return;
 				out[m.match_id] = kept[acc + ":" + m.match_id] = finalItems(pl.items);
+				mvp[acc + ":" + m.match_id] = num(pl.mvp_rank);
 			});
-			var keys = Object.keys(kept);
-			if (keys.length > 600) keys.slice(0, keys.length - 600).forEach(function (k) { delete kept[k]; });
+			[kept, mvp].forEach(function (o) {
+				var keys = Object.keys(o);
+				if (keys.length > 600) keys.slice(0, keys.length - 600).forEach(function (k) { delete o[k]; });
+			});
 			DLRPage.write(BUILDS_KEY, { m: kept });
+			DLRPage.write(MVP_KEY, { m: mvp });
 			return out;
 		}, function () { return out; }).then(function () {
 			// (not in deadlock-api's answer: what the game's own post-game table told)
@@ -453,8 +459,24 @@ var DLRPV = (function () {
 		});
 	}
 
+	// The game's end-of-match places (deadlock-api's mvp_rank: 1 the MVP, 2 and 3 the key players, 0 none), kept beside
+	// the builds: "<account>:<match>" -> place. mvps: { id: place } of the matches with one (of builds' answer, or of
+	// what the game's own post-game table told)
+	var MVP_KEY = "dlr_pv_mvp";
+	function mvpStore() {
+		return (DLRPage.read(MVP_KEY, 7 * DAYMS) || {}).m || {};
+	}
+	function mvps(acc, ids) {
+		var by = mvpStore(), out = {};
+		ids.forEach(function (id) {
+			var c = capOf(id, acc), v = by[acc + ":" + id] || (c && c[5]) || 0;
+			if (v) out[id] = v;
+		});
+		return out;
+	}
+
 	// ---------- matches the client showed, matches fetched one by one ----------
-	// { <match id>: { t: kept at, a: { <account>: [kills, deaths, assists, souls, [item ids]] } } }, the CAPS_MAX newest:
+	// { <match id>: { t: kept at, a: { <account>: [kills, deaths, assists, souls, [item ids], MVP place] } } }, the CAPS_MAX newest:
 	// from the game's post-game table (bridge job "cap") and from single() below. A match deadlock-api's history or
 	// metadata lacks gets its numbers and items from here (withNatives, builds).
 	var CAPS_KEY = "dlr_pv_caps", CAPS_MAX = 250;
@@ -481,6 +503,8 @@ var DLRPV = (function () {
 			// (a table read again without the items: the ones known stay)
 			if (!items.length && old[acc] && old[acc][4]) items = old[acc][4];
 			a[acc] = [num(p[0]), num(p[1]), num(p[2]), num(p[3]), items];
+			var place = num(p[5]) || (old[acc] && old[acc][5]) || 0;
+			if (place) a[acc].push(place);
 			n++;
 		});
 		if (!n) return 0;
@@ -531,7 +555,7 @@ var DLRPV = (function () {
 			return function (d) {
 				var mi = d && d.match_info, players = {};
 				((mi && mi.players) || []).forEach(function (p) {
-					if (p.account_id) players[p.account_id] = [p.kills, p.deaths, p.assists, p.net_worth, finalItems(p.items)];
+					if (p.account_id) players[p.account_id] = [p.kills, p.deaths, p.assists, p.net_worth, finalItems(p.items), p.mvp_rank];
 				});
 				if (!keepCap(id, players, true)) return Promise.reject("empty");
 				onOne(id);
@@ -567,15 +591,16 @@ var DLRPV = (function () {
 			return by;
 		});
 	}
-	// the builds of these matches that builds() did not find; onMore({ id: items }, { id: [k, d, a, souls] }) as they come
+	// the builds of these matches that builds() did not find; onMore({ id: items }, { id: [k, d, a, souls] }, { id: MVP place }) as they come
 	function moreBuilds(acc, ids, onMore) {
 		return starts(acc).then(function (by) {
 			return single(ids, function (id) { return by[id] || 0; }, function (id) {
-				var c = capOf(id, acc), b = {}, x = {};
+				var c = capOf(id, acc), b = {}, x = {}, v = {};
 				if (!c) return;
 				b[id] = c[4];
 				x[id] = c.slice(0, 4);
-				onMore(b, x);
+				if (c[5]) v[id] = c[5];
+				onMore(b, x, v);
 			});
 		});
 	}
@@ -667,10 +692,45 @@ var DLRPV = (function () {
 	var cached = DLRPage.cached;
 
 	// rows: [hero, games, wins, k, d, a, souls a game, hero damage a game, seconds played, last played, accuracy,
-	// headshot rate, total hero damage, total objective damage, total souls, last hits, denies]
+	// headshot rate, total hero damage, total objective damage, total souls, last hits, denies, matches the damage is
+	// of, matches the kills / deaths / assists are of].
+	// deadlock-api's hero-stats only count the matches it has the details of (often half of a player's or fewer), so
+	// games, wins and all else a match history tells come from the whole history (the same matches as the matches tab
+	// lists for these filters); damage and the hit rates, which only hero-stats have, are of the matches it knows.
 	function heroStats(acc, season, mode) {
+		return Promise.all([heroRates(acc, season, mode).catch(function () { return null; }),
+			history(acc, true).catch(function () { return null; })]).then(function (r) {
+			var rates = r[0], nat = natives(acc).length > 0;
+			if (!r[1] && !nat) return rates || Promise.reject("stats");
+			var range = seasonRange(season), by = {}, known = {};
+			matches(withNatives(acc, r[1] ? r[1].d : []), { mode: mode }).forEach(function (m) {
+				if (!counted(m) || !m[M.hero] || (range && (m[M.t] < range[0] || (range[1] && m[M.t] >= range[1])))) return;
+				var e = by[m[M.hero]] || (by[m[M.hero]] = [m[M.hero], 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, 0, 0, 0, 0, 0, 0, 0]);
+				e[1]++;
+				e[2] += m[M.win] ? 1 : 0;
+				e[8] += m[M.dur] || 0;
+				if (m[M.t] > e[9]) e[9] = m[M.t];
+				e[14] += m[M.nw] || 0;
+				// (a match only the game told of: no kills, deaths or assists known)
+				if (typeof m[M.k] !== "number") return;
+				e[18]++;
+				e[3] += m[M.k]; e[4] += m[M.d]; e[5] += m[M.a]; e[15] += m[M.lh] || 0; e[16] += m[M.dn] || 0;
+			});
+			(rates || []).forEach(function (x) { known[x[0]] = x; });
+			return Object.keys(by).map(function (h) {
+				var e = by[h], k = known[h];
+				e[6] = Math.round(e[14] / e[1]);
+				if (k) {
+					e[7] = k[7]; e[10] = k[10]; e[11] = k[11]; e[12] = k[12]; e[13] = k[13]; e[17] = k[1];
+				}
+				return e;
+			}).sort(function (a, b) { return b[1] - a[1]; });
+		});
+	}
+	// the same rows from hero-stats alone
+	function heroRates(acc, season, mode) {
 		var q = rangeQuery(seasonRange(season)) + (mode ? "&match_mode=" + mode : "");
-		return cached("dlr_pv_hs_" + acc + "_" + season + "_" + mode, 10 * MIN, function () {
+		return cached("dlr_pv_hs2_" + acc + "_" + season + "_" + mode, 10 * MIN, function () {
 			return api("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal" + q).then(function (list) {
 				return (list || []).filter(function (x) { return x.matches_played > 0; }).map(function (x) {
 					var mins = (x.time_played || 0) / 60, per = mins / x.matches_played;
@@ -679,21 +739,22 @@ var DLRPV = (function () {
 						typeof x.accuracy === "number" ? Math.round(x.accuracy * 1e4) / 1e4 : null,
 						typeof x.crit_shot_rate === "number" ? Math.round(x.crit_shot_rate * 1e4) / 1e4 : null,
 						x.total_player_damage || 0, x.total_boss_damage || 0, Math.round((x.networth_per_min || 0) * mins),
-						Math.round((x.last_hits_per_min || 0) * mins), Math.round((x.denies_per_match || 0) * x.matches_played)];
+						Math.round((x.last_hits_per_min || 0) * mins), Math.round((x.denies_per_match || 0) * x.matches_played), x.matches_played, x.matches_played];
 				}).sort(function (a, b) { return b[1] - a[1]; });
 			});
 		});
 	}
 
 	// all-time totals (or one hero's) for the stats tab: { t: [games, wins, k, d, a, objective dmg, hero dmg, souls,
-	// last hits, denies], acc: [value, percentile], hs: [value, percentile], h: [[hero, games]] }
+	// last hits, denies, matches the damage is of, matches the kills / deaths / assists / last hits / denies are of],
+	// acc: [value, percentile], hs: [value, percentile], h: [[hero, games]] }
 	function stats(acc, hero) {
 		return heroStats(acc, "all", "").then(function (rows) {
-			var sel = hero ? rows.filter(function (x) { return x[0] === hero; }) : rows, t = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+			var sel = hero ? rows.filter(function (x) { return x[0] === hero; }) : rows, t = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 			var shoot = [0, 0, 0];
 			sel.forEach(function (x) {
-				t[0] += x[1]; t[1] += x[2]; t[2] += x[3]; t[3] += x[4]; t[4] += x[5]; t[5] += x[13]; t[6] += x[12]; t[7] += x[14]; t[8] += x[15]; t[9] += x[16];
-				if (DLRPage.shoots(x[10]) && typeof x[11] === "number") { shoot[0] += x[1]; shoot[1] += x[10] * x[1]; shoot[2] += x[11] * x[1]; }
+				t[0] += x[1]; t[1] += x[2]; t[2] += x[3]; t[3] += x[4]; t[4] += x[5]; t[5] += x[13]; t[6] += x[12]; t[7] += x[14]; t[8] += x[15]; t[9] += x[16]; t[10] += x[17]; t[11] += x[18];
+				if (DLRPage.shoots(x[10]) && typeof x[11] === "number") { shoot[0] += x[17]; shoot[1] += x[10] * x[17]; shoot[2] += x[11] * x[17]; }
 			});
 			// (a hero whose shots the game does not count: no rates rather than 0%)
 			var kept = !hero && typeof stored === "function" ? stored(acc) : null, p = kept && kept.p;
@@ -829,7 +890,7 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
 		stats: stats, mates: mates, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
