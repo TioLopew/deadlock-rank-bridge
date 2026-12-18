@@ -33,24 +33,11 @@ function slimCurve(list) {
 	return keep;
 }
 
-function cached(key, ttl, load) {
-	var c = DLRPage.read(key, ttl);
-	if (c) return Promise.resolve(c.d);
-	return load().then(function (d) {
-		DLRPage.write(key, { d: d });
-		return d;
-	}, function (e) {
-		// an old copy beats nothing
-		var old = DLRPage.read(key);
-		return old ? old.d : Promise.reject(e);
-	});
-}
-
 function community() {
 	var t = "&min_unix_timestamp=" + since();
 	return Promise.all([
-		cached("dlr_ps_comm", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-stats/metrics?" + MODES.slice(1) + t, "analytics").then(slimMetrics); }),
-		cached("dlr_ps_curve", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-performance-curve?resolution=0" + MODES + t, "analytics").then(slimCurve); })
+		DLRPage.cached("dlr_ps_comm", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-stats/metrics?" + MODES.slice(1) + t, "analytics").then(slimMetrics); }),
+		DLRPage.cached("dlr_ps_curve", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-performance-curve?resolution=0" + MODES + t, "analytics").then(slimCurve); })
 	]);
 }
 
@@ -65,7 +52,7 @@ function player(acc) {
 			DLRPage.get("/v1/analytics/player-performance-curve?resolution=0&account_ids=" + acc + MODES + t, "analytics").then(slimCurve, function () { return []; })
 		]);
 	}
-	return cached("dlr_ps_" + acc, PLAYER_MS, function () {
+	return DLRPage.cached("dlr_ps_" + acc, PLAYER_MS, function () {
 		return window_("&min_unix_timestamp=" + since()).then(function (r) {
 			if (hasData(r[0])) return { m: r[0], c: r[1], all: 0 };
 			// deadlock-api's analytics only keep recent matches; a player away for a while still has his per-hero
@@ -93,22 +80,6 @@ function heroAverages(heroes) {
 		if (n) out[f] = { avg: sum / n };
 	});
 	return out;
-}
-
-// share (0-100) of value inside the community's percentile thresholds (linear between them)
-function percentile(value, dist) {
-	var at = [1, 5, 10, 25, 50, 75, 90, 95, 99], prev = null;
-	if (!dist || typeof value !== "number") return null;
-	for (var i = 0; i < at.length; i++) {
-		var v = dist["percentile" + at[i]];
-		if (typeof v !== "number") return null;
-		if (value < v) {
-			if (prev === null) return at[0];
-			return prev[1] === v ? prev[0] : prev[0] + (at[i] - prev[0]) * (value - prev[1]) / (v - prev[1]);
-		}
-		prev = [at[i], v];
-	}
-	return at[at.length - 1];
 }
 
 // standard normal CDF (Abramowitz-Stegun 7.1.26)
@@ -149,7 +120,7 @@ function scores(pl, comm) {
 	return AXES.map(function (f) {
 		if (!f) return early(pl.c, comm[1]);
 		var m = pl.m[f];
-		return m && typeof m.avg === "number" ? percentile(m.avg, comm[0][f]) : null;
+		return m && typeof m.avg === "number" ? DLRPage.percentile(m.avg, comm[0][f]) : null;
 	});
 }
 
