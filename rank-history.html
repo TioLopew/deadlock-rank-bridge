@@ -4,7 +4,7 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
 svg { display: block; }
 </style>
 <body>
-<script src="shared.js?v=14b9ac2b9c"></script>
+<script src="shared.js?v=b27ba5f4a4"></script>
 <script src="pvdata.js?v=48ac057ae9"></script>
 <script>
 // Rank history chart of the profile page: rank-history.html#acc=<account>&p=<title prefix>&q=<request id>
@@ -87,7 +87,12 @@ function draw(series, now, names, pointsWord, finWord) {
 	var vals = series.map(function (p) { return p[1]; });
 	var lowTier = Math.max(1, Math.floor(Math.min.apply(null, vals) / 6) + 1);
 	var highTier = Math.min(DLRPage.MAX_TIER, Math.floor(Math.max.apply(null, vals) / 6) + 1);
-	var lo = (lowTier - 1) * 6, hi = highTier * 6;
+	// (the profile's) a season within a few steps: the steps themselves, not the whole tiers
+	var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals), top0 = DLRPage.MAX_TIER * 6;
+	var sLo = Math.max(0, Math.floor(vmin)), sHi = Math.min(top0, Math.floor(vmax) + 1);
+	while (sHi - sLo < 3 && (sLo > 0 || sHi < top0)) { if (sLo > 0) sLo--; if (sHi - sLo < 3 && sHi < top0) sHi++; }
+	var steps = WIDE && sHi - sLo <= 8;
+	var lo = steps ? sLo : (lowTier - 1) * 6, hi = steps ? sHi : highTier * 6;
 	function y(v) { return top + plotH - (v - lo) / (hi - lo) * plotH; }
 	var line = series;
 	if (series.length > MAX_LINE_POINTS) {
@@ -99,26 +104,43 @@ function draw(series, now, names, pointsWord, finWord) {
 	var pad = WIDE ? Math.round(W * 10 / 1658) : 10, n = line.length, slim = WIDE && W < 1400;
 	var xs = line.map(function (_, i) { return n === 1 ? left + plotW / 2 : left + pad + i / (n - 1) * (plotW - 2 * pad); });
 	var ys = line.map(function (p) { return y(p[1]); });
-	var r2 = DLRPage.r2, bandH = plotH / (highTier - lowTier + 1);
+	var r2 = DLRPage.r2;
 	// a point of the whole season (not only of the thinned line) along the plot
 	var N = series.length;
 	function X(i) { return N === 1 ? left + plotW / 2 : left + pad + i / (N - 1) * (plotW - 2 * pad); }
 	var s = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + PW + '" height="' + PH + '" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" font-family="Radiance, Segoe UI, sans-serif">',
 		'<defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + ACCENT + '" stop-opacity="0.25"/><stop offset="1" stop-color="' + ACCENT + '" stop-opacity="0"/></linearGradient></defs>'];
-	for (var t = lowTier; t <= highTier; t++) {
-		var bandTop = y(t * 6), mid = bandTop + bandH / 2;
-		if ((t - lowTier) % 2 === 0) s.push('<rect x="' + left + '" y="' + r2(bandTop) + '" width="' + plotW + '" height="' + r2(bandH) + '" fill="#fff" fill-opacity="0.04"/>');
-		if (t > lowTier) s.push('<line x1="' + left + '" x2="' + (left + plotW) + '" y1="' + r2(bandTop + bandH) + '" y2="' + r2(bandTop + bandH) + '" stroke="#fff" stroke-opacity="0.14"/>');
-		var icon = Math.min(26, bandH - 2);
-		if (icon >= 10) s.push('<image href="ranks/tier' + ("0" + t).slice(-2) + '.webp" x="' + (slim ? 0 : 6) + '" y="' + r2(mid - icon / 2) + '" width="' + r2(icon) + '" height="' + r2(icon) + '"/>');
-		if (bandH >= 13) s.push('<text x="' + (slim ? 30 : 38) + '" y="' + r2(mid + 4.5) + '" fill="' + DLRPage.lift(DLRPage.COLORS[t]) + '" font-size="' + (slim ? 11 : 12) + '" font-weight="800" letter-spacing="' + (slim ? 0.4 : 1) + '">' + DLRPage.esc((names[t] || "").toUpperCase()) + "</text>");
+	var rows = steps ? hi - lo : highTier - lowTier + 1, rowH = plotH / rows;
+	for (var q = 0; q < rows; q++) {
+		// from the lowest up: a tier, or (steps) one step of it
+		var t = steps ? Math.floor((lo + q) / 6) + 1 : lowTier + q, rowTop = plotBottom - (q + 1) * rowH, mid = rowTop + rowH / 2, tint = DLRPage.lift(DLRPage.COLORS[t]);
+		if (WIDE) s.push('<rect x="' + left + '" y="' + r2(rowTop + 1) + '" width="' + plotW + '" height="' + r2(rowH - 2) + '" fill="' + tint + '" fill-opacity="' + (q % 2 ? 0.07 : 0.035) + '"/>' +
+			'<rect x="' + left + '" y="' + r2(rowTop + 1) + '" width="3" height="' + r2(rowH - 2) + '" fill="' + tint + '" fill-opacity="0.8"/>');
+		else {
+			if (q % 2 === 0) s.push('<rect x="' + left + '" y="' + r2(rowTop) + '" width="' + plotW + '" height="' + r2(rowH) + '" fill="#fff" fill-opacity="0.04"/>');
+			if (q) s.push('<line x1="' + left + '" x2="' + (left + plotW) + '" y1="' + r2(rowTop + rowH) + '" y2="' + r2(rowTop + rowH) + '" stroke="#fff" stroke-opacity="0.14"/>');
+		}
+		var icon = Math.min(WIDE ? 30 : 26, rowH - 2);
+		if (icon >= 10) s.push('<image href="ranks/tier' + ("0" + t).slice(-2) + '.webp" x="' + (steps ? left - 74 : slim ? 0 : 6) + '" y="' + r2(mid - icon / 2) + '" width="' + r2(icon) + '" height="' + r2(icon) + '"/>');
+		if (steps) s.push('<text x="' + (left - 12) + '" y="' + r2(mid + 5) + '" fill="' + tint + '" font-size="14" font-weight="800" text-anchor="end">' + DLRPage.ROMAN[(lo + q) % 6 + 1] + "</text>");
+		else if (rowH >= 13) s.push('<text x="' + (slim ? 33 : 38) + '" y="' + r2(mid + 4.5) + '" fill="' + tint + '" font-size="' + (slim ? 11 : 12) + '" font-weight="800" letter-spacing="' + (slim ? 0.4 : 1) + '">' + DLRPage.esc((names[t] || "").toUpperCase()) + "</text>");
 	}
 	s.push('<line x1="' + left + '" x2="' + (left + plotW) + '" y1="' + plotBottom + '" y2="' + plotBottom + '" stroke="#fff" stroke-opacity="0.22"/>');
 	var path = DLRPage.monotonePath(xs, ys);
 	if (n > 1) s.push('<path d="' + path + " L" + r2(xs[n - 1]) + "," + plotBottom + " L" + r2(xs[0]) + "," + plotBottom + ' Z" fill="url(#a)"/>');
 	s.push('<path d="' + path + '" fill="none" stroke="' + ACCENT + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>');
-	if (n <= 40) for (var i = 0; i < n - 1; i++) s.push('<circle cx="' + r2(xs[i]) + '" cy="' + r2(ys[i]) + '" r="2.5" fill="#000" stroke="' + ACCENT + '" stroke-width="1.5"/>');
-	s.push('<circle cx="' + r2(xs[n - 1]) + '" cy="' + r2(ys[n - 1]) + '" r="9" fill="' + ACCENT + '" fill-opacity="0.2"/><circle cx="' + r2(xs[n - 1]) + '" cy="' + r2(ys[n - 1]) + '" r="5" fill="' + ACCENT + '"/>');
+	if (WIDE) {
+		// the season's top: a dotted line across and a mark at the match that got there; then the matches as stops of the line
+		var hiAt = 0;
+		for (var h = 1; h < n; h++) if (ys[h] < ys[hiAt]) hiAt = h;
+		if (n > 2) s.push('<line x1="' + (left + 3) + '" x2="' + (left + plotW) + '" y1="' + r2(ys[hiAt]) + '" y2="' + r2(ys[hiAt]) + '" stroke="#FFE14D" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="3 7"/>');
+		if (n <= 45) for (var i = 0; i < n - 1; i++) s.push('<circle cx="' + r2(xs[i]) + '" cy="' + r2(ys[i]) + '" r="' + (n <= 20 ? 5 : 3.5) + '" fill="#10181c" stroke="' + (i === hiAt ? "#FFE14D" : "#F7E9D5") + '" stroke-width="2.5"/>');
+		else s.push('<circle cx="' + r2(xs[hiAt]) + '" cy="' + r2(ys[hiAt]) + '" r="5" fill="#10181c" stroke="#FFE14D" stroke-width="2.5"/>');
+		s.push('<circle cx="' + r2(xs[n - 1]) + '" cy="' + r2(ys[n - 1]) + '" r="8" fill="#DD6638" stroke="#F7E9D5" stroke-width="3"/>');
+	} else {
+		if (n <= 40) for (var i2 = 0; i2 < n - 1; i2++) s.push('<circle cx="' + r2(xs[i2]) + '" cy="' + r2(ys[i2]) + '" r="2.5" fill="#000" stroke="' + ACCENT + '" stroke-width="1.5"/>');
+		s.push('<circle cx="' + r2(xs[n - 1]) + '" cy="' + r2(ys[n - 1]) + '" r="9" fill="' + ACCENT + '" fill-opacity="0.2"/><circle cx="' + r2(xs[n - 1]) + '" cy="' + r2(ys[n - 1]) + '" r="5" fill="' + ACCENT + '"/>');
+	}
 	var labels = [0, n - 1];
 	if (n >= 4) labels.push(Math.round((n - 1) / 3), Math.round((n - 1) * 2 / 3));
 	labels.filter(function (v, i, a) { return a.indexOf(v) === i; }).forEach(function (i) {
