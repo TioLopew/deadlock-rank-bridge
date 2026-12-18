@@ -5,13 +5,14 @@ var DLRPV = (function () {
 	"use strict";
 	var MIN = 60 * 1000, HOUR = 60 * MIN, DAYMS = 24 * HOUR;
 
-	// deadlock-api: one 429 cooldown for the page's requests ("pv"), and one more try a moment later on a network / 5xx
-	// failure
+	// deadlock-api: one 429 cooldown for the page's requests ("pv"; family: another one, as for the look-ups made in
+	// the background), and one more try a moment later on a network / 5xx failure
 	// (fresh: past the browser's own cache of the answer, which deadlock-api lets it keep 5 minutes)
-	function api(path, fresh) {
-		return DLRPage.get(path, "pv", fresh).catch(function (e) {
+	function api(path, fresh, family) {
+		family = family || "pv";
+		return DLRPage.get(path, family, fresh).catch(function (e) {
 			if (/429|cooldown|HTTP 4\d\d/.test(String(e))) return Promise.reject(e);
-			return new Promise(function (r) { setTimeout(r, 1200); }).then(function () { return DLRPage.get(path, "pv", fresh); });
+			return new Promise(function (r) { setTimeout(r, 1200); }).then(function () { return DLRPage.get(path, family, fresh); });
 		});
 	}
 
@@ -171,33 +172,35 @@ var DLRPV = (function () {
 		}
 	}
 
-	// one look-up per player at a time, shared by the jobs that want it
+	// one look-up per player (and cooldown family) at a time, shared by the jobs that want it
 	var loading = {};
-	function fetchHistory(acc) {
-		if (!loading[acc]) {
-			loading[acc] = api("/v1/players/" + acc + "/match-history", true).then(function (list) {
+	function fetchHistory(acc, family) {
+		var key = acc + "|" + (family || "");
+		if (!loading[key]) {
+			loading[key] = api("/v1/players/" + acc + "/match-history", true, family).then(function (list) {
 				var out = compact(list);
 				keepHistory(acc, out);
-				delete loading[acc];
+				delete loading[key];
 				return out;
 			}, function (e) {
-				delete loading[acc];
+				delete loading[key];
 				return Promise.reject(e);
 			});
 		}
-		return loading[acc];
+		return loading[key];
 	}
 
 	// { d: history, stale: true when a fresher one is being looked up } (wait: wait for that one; freshMs: how old a
-	// kept one may be to count as fresh)
-	function history(acc, wait, freshMs) {
+	// kept one may be to count as fresh; family: the look-up's 429 cooldown family, "pv" by default: a 429 met by
+	// look-ups made in the background must not hold up the profile page's own)
+	function history(acc, wait, freshMs, family) {
 		return readKept(acc).then(function (kept) {
 			var fresh = kept && Date.now() - kept.at < (freshMs || MH_FRESH_MS);
 			if (kept && (fresh || !wait)) {
-				if (!fresh) fetchHistory(acc).catch(function () { });
+				if (!fresh) fetchHistory(acc, family).catch(function () { });
 				return { d: kept.d, stale: !fresh };
 			}
-			return fetchHistory(acc).then(function (d) { return { d: d, stale: false }; }, function (e) {
+			return fetchHistory(acc, family).then(function (d) { return { d: d, stale: false }; }, function (e) {
 				return kept ? { d: kept.d, stale: false, failed: true } : Promise.reject(e);
 			});
 		});
@@ -528,17 +531,7 @@ var DLRPV = (function () {
 		return r ? "&min_unix_timestamp=" + r[0] + (r[1] ? "&max_unix_timestamp=" + r[1] : "") : "";
 	}
 
-	function cached(key, ttl, load) {
-		var c = DLRPage.read(key, ttl);
-		if (c) return Promise.resolve(c.d);
-		return load().then(function (d) {
-			DLRPage.write(key, { d: d });
-			return d;
-		}, function (e) {
-			var old = DLRPage.read(key);
-			return old ? old.d : Promise.reject(e);
-		});
-	}
+	var cached = DLRPage.cached;
 
 	// rows: [hero, games, wins, k, d, a, souls a game, hero damage a game, seconds played, last played, accuracy,
 	// headshot rate, total hero damage, total objective damage, total souls, last hits, denies]
@@ -567,8 +560,9 @@ var DLRPV = (function () {
 			var shoot = [0, 0, 0];
 			sel.forEach(function (x) {
 				t[0] += x[1]; t[1] += x[2]; t[2] += x[3]; t[3] += x[4]; t[4] += x[5]; t[5] += x[13]; t[6] += x[12]; t[7] += x[14]; t[8] += x[15]; t[9] += x[16];
-				if (typeof x[10] === "number" && typeof x[11] === "number") { shoot[0] += x[1]; shoot[1] += x[10] * x[1]; shoot[2] += x[11] * x[1]; }
+				if (DLRPage.shoots(x[10]) && typeof x[11] === "number") { shoot[0] += x[1]; shoot[1] += x[10] * x[1]; shoot[2] += x[11] * x[1]; }
 			});
+			// (a hero whose shots the game does not count: no rates rather than 0%)
 			var kept = !hero && typeof stored === "function" ? stored(acc) : null, p = kept && kept.p;
 			var out = { t: t, h: rows.map(function (x) { return [x[0], x[1]]; }) };
 			out.acc = p && p.acc ? p.acc : shoot[0] ? [Math.round(shoot[1] / shoot[0] * 1e4) / 1e4, null] : null;
