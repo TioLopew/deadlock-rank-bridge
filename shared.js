@@ -268,7 +268,7 @@ var DLRPage = (function () {
 	// Eternus (tier 11) subranks are percentile cuts instead, so they have no points range.
 
 	var MAX_TIER = 11;
-	var COLORS = ["#333333", "#6A3E1E", "#882355", "#5C6DAB", "#719C47", "#DDA326", "#EE4F57", "#B47FEB", "#955138", "#7C7C7C", "#C39751", "#5CE9A9"];
+	var COLORS = ["#333333", "#6A3E1E", "#882355", "#5C6DAB", "#719C47", "#DDA326", "#EE4F57", "#B47FEB", "#955138", "#7C7CD8", "#C39751", "#5CE9A9"];
 	var ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 
 	// ranked seasons, oldest first: { n, name, start, end (unix s), xp: points per subrank step, lb: leaderboard id }.
