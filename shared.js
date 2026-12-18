@@ -38,6 +38,41 @@ var DLRPage = (function () {
 		try { localStorage.setItem(key, JSON.stringify(value)); } catch (x) { }
 	}
 
+	// what load() brings, kept under key for ttl; when the load fails, an older copy (up to KEEP_MS) beats nothing
+	function cached(key, ttl, load) {
+		var c = read(key, ttl);
+		if (c) return Promise.resolve(c.d);
+		return load().then(function (d) {
+			write(key, { d: d });
+			return d;
+		}, function (e) {
+			var old = read(key);
+			return old ? old.d : Promise.reject(e);
+		});
+	}
+
+	// whether a per-hero accuracy is one: 0 is a hero whose shots the game does not count (Graves), not a player who
+	// always misses
+	function shoots(accuracy) {
+		return typeof accuracy === "number" && accuracy > 0;
+	}
+
+	// percentile (1-99) of value inside deadlock-api's thresholds percentile1..percentile99 (linear between them)
+	function percentile(value, dist) {
+		var at = [1, 5, 10, 25, 50, 75, 90, 95, 99], prev = null;
+		if (!dist || typeof value !== "number") return null;
+		for (var i = 0; i < at.length; i++) {
+			var v = dist["percentile" + at[i]];
+			if (typeof v !== "number") return null;
+			if (value < v) {
+				if (prev === null) return at[0];
+				return prev[1] === v ? prev[0] : prev[0] + (at[i] - prev[0]) * (value - prev[1]) / (v - prev[1]);
+			}
+			prev = [at[i], v];
+		}
+		return at[at.length - 1];
+	}
+
 	// ---------- requests (with the bridge page's 429 cooldown) ----------
 
 	var COOLDOWN_PREFIX = "dlr_cool_";
@@ -52,8 +87,11 @@ var DLRPage = (function () {
 	// each: straight; the mod's gateway in Yandex Cloud (GATEWAY, yc/ in the mod's sources: reachable from Russia, it
 	// also serves this very page for players GitHub Pages fails for); the mod's mirror on Vercel (mirror/). A request
 	// that gets no whole answer one way (network error, no answer, a stalled body) goes the next way, and the page keeps
-	// to the way that worked for a while (VIA_MS, in its storage). An HTTP answer (429, 404, 5xx) is an answer: no other
-	// way for it. A page served by the gateway itself goes through it (same site) first.
+	// to the way that worked for a while (VIA_MS from the switch, in its storage). An HTTP answer (429, 404, 500) is an
+	// answer: no other way for it; but 502 / 503 / 504 are what a proxy on the way says when its own way on is cut (the
+	// gateway's to Cloudflare), so those go the next way too. A way silent for FIRST_MS is not given up: the next way is
+	// asked as well, and the first whole answer wins (deadlock-api takes long over some answers, a big match history).
+	// A page served by the gateway itself goes through it (same site) first.
 	var GATEWAY = /*GATEWAY*/"";
 	var VERCEL = "https://deadlock-rank-mirror.vercel.app";
 	var SELF = typeof location !== "undefined" && location && /\.apigw\.yandexcloud\.net$/.test(location.host || "") ? location.protocol + "//" + location.host : "";
@@ -61,9 +99,10 @@ var DLRPage = (function () {
 	// cut as well)
 	var WAYS = (SELF ? [SELF, API, SELF + "/v", VERCEL] : [API, GATEWAY, GATEWAY && GATEWAY + "/v", VERCEL]).filter(function (w, i, all) { return w && all.indexOf(w) === i; });
 	var VIA_KEY = "dlr_via", VIA_MS = 6 * 3600 * 1000;
-	// no answer at all by FIRST_MS, or no new data of the body for IDLE_MS: that way is cut; a slow but moving download
-	// goes on (a big match history takes long on a slow line)
-	var FIRST_MS = 10000, IDLE_MS = 10000, MAX_MS = 120000;
+	// no answer by FIRST_MS: the next way is asked as well; none by HEAD_MS, or no new data of the body for IDLE_MS:
+	// that way is cut; a slow but moving download goes on (a big match history takes long on a slow line)
+	var FIRST_MS = 10000, HEAD_MS = 35000, IDLE_MS = 10000, MAX_MS = 120000;
+	var PROXY_FAIL = [502, 503, 504];
 
 	function viaWay() {
 		try {
@@ -79,10 +118,12 @@ var DLRPage = (function () {
 		} catch (e) { }
 	}
 
-	// { status, headers, data } of an answer (data: its json when ok); rejects { net } when no whole answer came
-	function fetchJson(url, fresh) {
-		return new Promise(function (resolve, reject) {
-			var over = false, ctl = null, timer = null, started = Date.now();
+	// { status, headers, data } of an answer (data: its json when ok); rejects { net } when no whole answer came.
+	// onSlow(): no answer by FIRST_MS (it goes on waiting till HEAD_MS). The promise's abort() gives it up.
+	function fetchJson(url, fresh, onSlow) {
+		var abort = null;
+		var p = new Promise(function (resolve, reject) {
+			var over = false, ctl = null, timer = null, slowTimer = null, started = Date.now();
 			try { ctl = typeof AbortController === "function" ? new AbortController() : null; } catch (e) { ctl = null; }
 			function fail(why) {
 				if (over) return;
@@ -93,8 +134,10 @@ var DLRPage = (function () {
 			}
 			function stop() {
 				try { if (timer !== null) clearTimeout(timer); } catch (e) { }
-				timer = null;
+				try { if (slowTimer !== null) clearTimeout(slowTimer); } catch (e) { }
+				timer = slowTimer = null;
 			}
+			abort = function () { fail("given up"); };
 			function wait(ms, why) {
 				stop();
 				if (typeof setTimeout === "function" && typeof clearTimeout === "function") timer = setTimeout(function () { fail(why); }, Math.min(ms, Math.max(1, MAX_MS - (Date.now() - started))));
@@ -105,13 +148,16 @@ var DLRPage = (function () {
 				stop();
 				resolve(x);
 			}
-			wait(FIRST_MS, "no answer");
+			wait(HEAD_MS, "no answer");
+			if (onSlow && typeof setTimeout === "function") slowTimer = setTimeout(function () { slowTimer = null; if (!over) onSlow(); }, FIRST_MS);
 			var opts = {};
 			if (ctl) opts.signal = ctl.signal;
 			// fresh: asked again past the browser's own cache (deadlock-api lets it keep answers 5 minutes)
 			if (fresh) opts.cache = "no-cache";
 			fetch(url, opts).then(function (r) {
 				if (over) return;
+				try { if (slowTimer !== null) clearTimeout(slowTimer); } catch (e) { }
+				slowTimer = null;
 				if (!r.ok) return done({ status: r.status, headers: r.headers, data: null });
 				var reader = null;
 				try { reader = r.body && typeof r.body.getReader === "function" && typeof TextDecoder === "function" ? r.body.getReader() : null; } catch (e) { reader = null; }
@@ -139,19 +185,60 @@ var DLRPage = (function () {
 				return pump();
 			}).catch(function (e) { fail(String(e && e.message || e)); });
 		});
+		p.abort = function () { if (abort) abort(); };
+		return p;
 	}
 
-	// deadlock-api: the kept way first, then each way in order
+	// deadlock-api: the kept way first, then each way in order. A way that fails (or answers as a cut proxy) hands on
+	// to the next; a way that is slow to answer gets the next one asked alongside it, the first whole answer wins.
 	function apiFetch(path, fresh) {
 		var kept = viaWay(), order = kept ? [kept].concat(WAYS.filter(function (w) { return w !== kept; })) : WAYS.slice();
-		function from(i, last) {
-			if (i >= order.length) return Promise.reject(last || { net: "no way" });
-			return fetchJson(order[i] + path, fresh).then(function (x) {
-				if (i > 0 || kept) keepWay(order[i]);
-				return x;
-			}, function (e) { return from(i + 1, e); });
-		}
-		return from(0);
+		return new Promise(function (resolve, reject) {
+			var next = 0, running = [], over = false, lastErr = null, lastAnswer = null;
+			function finish() {
+				over = true;
+				running.forEach(function (r) { r.abort(); });
+				running = [];
+			}
+			// starts the next way; false when none is left
+			function launch() {
+				if (over || next >= order.length) return false;
+				var way = order[next++], slowSeen = false, f;
+				f = fetchJson(way + path, fresh, function () {
+					if (slowSeen) return;
+					slowSeen = f.slow = true;
+					launch();
+				});
+				running.push(f);
+				f.then(function (x) {
+					running = running.filter(function (r) { return r !== f; });
+					if (over) return;
+					if (PROXY_FAIL.indexOf(x.status) >= 0 && (running.length || next < order.length)) {
+						lastAnswer = x;
+						return failed();
+					}
+					finish();
+					// (the kept way is written only when the way changes: its time is when the switch happened)
+					if (way !== (kept || WAYS[0])) keepWay(way);
+					resolve(x);
+				}, function (e) {
+					running = running.filter(function (r) { return r !== f; });
+					if (over) return;
+					lastErr = e;
+					failed();
+				});
+				return true;
+			}
+			function failed() {
+				// a way that is still in time is waited for; ways only slow to answer get the next way alongside
+				if (running.some(function (r) { return !r.slow; })) return;
+				if (launch() || running.length) return;
+				finish();
+				if (lastAnswer) resolve(lastAnswer);
+				else reject(lastErr || { net: "no way" });
+			}
+			if (!launch()) reject({ net: "no way" });
+		});
 	}
 
 	function viaMirror() {
@@ -362,7 +449,7 @@ var DLRPage = (function () {
 	}
 
 	return {
-		params: params, tell: tell, esc: esc, read: read, write: write, get: get, apiFetch: apiFetch, viaMirror: viaMirror, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+		params: params, tell: tell, esc: esc, read: read, write: write, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
