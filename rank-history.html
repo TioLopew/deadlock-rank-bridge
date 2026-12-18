@@ -5,7 +5,7 @@ svg { display: block; }
 </style>
 <body>
 <script src="shared.js?v=14b9ac2b9c"></script>
-<script src="pvdata.js?v=68ba5cb272"></script>
+<script src="pvdata.js?v=48ac057ae9"></script>
 <script>
 // Rank history chart of the profile page: rank-history.html#acc=<account>&p=<title prefix>&q=<request id>
 //   &n=<the 12 tier names, in the game's language>&pl=<"points" in the game's language>
@@ -15,7 +15,7 @@ svg { display: block; }
 //   &col / &cw / &cl=<hex colours of the line, of wins, of losses>
 // One ranked season's history, one point per match; the line follows the rank points, not only the badges. The
 // title tells the game which seasons have matches (ss) and which one shows (s), for its season buttons.
-var token = 0, WIDE = false;
+var token = 0, WIDE = null;
 
 // ranked points and the rank now: what the bridge page keeps, else a small load of our own
 function load(acc) {
@@ -79,10 +79,10 @@ function hex(v, d) { return /^[0-9a-fA-F]{6}$/.test(v || "") ? "#" + v : d; }
 
 function draw(series, now, names, pointsWord, finWord) {
 	var PW = Math.max(320, window.innerWidth || 1000), PH = Math.max(90, window.innerHeight || 170);
-	// wide (the showcase's): drawn in the 1658 x 290 the mod's columns under the page count in, the picture scaled to
-	// the panel's pixels (the game's html panel can have more or fewer of them), text and all
-	var W = WIDE ? 1658 : PW, H = WIDE ? 290 : PH;
-	var left = WIDE ? 170 : Math.round(W * 0.13), right = WIDE ? 8 : Math.round(W * 0.17), top = 10, bottom = 22;
+	// wide (the profile's): drawn in the size the mod's columns under the page count in (w x h, 1658 x 290 from older
+	// paks), the picture scaled to the panel's pixels (the game's html panel can have more or fewer of them), text and all
+	var W = WIDE ? WIDE[0] : PW, H = WIDE ? WIDE[1] : PH;
+	var left = WIDE ? Math.round(W * 170 / 1658) : Math.round(W * 0.13), right = WIDE ? Math.round(W * 8 / 1658) : Math.round(W * 0.17), top = 10, bottom = 22;
 	var plotW = W - left - right, plotH = H - top - bottom, plotBottom = top + plotH;
 	var vals = series.map(function (p) { return p[1]; });
 	var lowTier = Math.max(1, Math.floor(Math.min.apply(null, vals) / 6) + 1);
@@ -96,7 +96,7 @@ function draw(series, now, names, pointsWord, finWord) {
 		for (var k = 0; k < MAX_LINE_POINTS - 1; k++) line.push(series[Math.floor(k * step)]);
 		line.push(series[series.length - 1]);
 	}
-	var pad = 10, n = line.length;
+	var pad = WIDE ? Math.round(W * 10 / 1658) : 10, n = line.length, slim = WIDE && W < 1400;
 	var xs = line.map(function (_, i) { return n === 1 ? left + plotW / 2 : left + pad + i / (n - 1) * (plotW - 2 * pad); });
 	var ys = line.map(function (p) { return y(p[1]); });
 	var r2 = DLRPage.r2, bandH = plotH / (highTier - lowTier + 1);
@@ -110,8 +110,8 @@ function draw(series, now, names, pointsWord, finWord) {
 		if ((t - lowTier) % 2 === 0) s.push('<rect x="' + left + '" y="' + r2(bandTop) + '" width="' + plotW + '" height="' + r2(bandH) + '" fill="#fff" fill-opacity="0.04"/>');
 		if (t > lowTier) s.push('<line x1="' + left + '" x2="' + (left + plotW) + '" y1="' + r2(bandTop + bandH) + '" y2="' + r2(bandTop + bandH) + '" stroke="#fff" stroke-opacity="0.14"/>');
 		var icon = Math.min(26, bandH - 2);
-		if (icon >= 10) s.push('<image href="ranks/tier' + ("0" + t).slice(-2) + '.webp" x="6" y="' + r2(mid - icon / 2) + '" width="' + r2(icon) + '" height="' + r2(icon) + '"/>');
-		if (bandH >= 13) s.push('<text x="38" y="' + r2(mid + 4.5) + '" fill="' + DLRPage.lift(DLRPage.COLORS[t]) + '" font-size="12" font-weight="800" letter-spacing="1">' + DLRPage.esc((names[t] || "").toUpperCase()) + "</text>");
+		if (icon >= 10) s.push('<image href="ranks/tier' + ("0" + t).slice(-2) + '.webp" x="' + (slim ? 0 : 6) + '" y="' + r2(mid - icon / 2) + '" width="' + r2(icon) + '" height="' + r2(icon) + '"/>');
+		if (bandH >= 13) s.push('<text x="' + (slim ? 30 : 38) + '" y="' + r2(mid + 4.5) + '" fill="' + DLRPage.lift(DLRPage.COLORS[t]) + '" font-size="' + (slim ? 11 : 12) + '" font-weight="800" letter-spacing="' + (slim ? 0.4 : 1) + '">' + DLRPage.esc((names[t] || "").toUpperCase()) + "</text>");
 	}
 	s.push('<line x1="' + left + '" x2="' + (left + plotW) + '" y1="' + plotBottom + '" y2="' + plotBottom + '" stroke="#fff" stroke-opacity="0.22"/>');
 	var path = DLRPage.monotonePath(xs, ys);
@@ -144,7 +144,7 @@ function start() {
 	var P = DLRPage.params(), acc = P.get("acc") || "", mine = ++token, want = Number(P.get("s")) || 0;
 	var names = String(P.get("n") || "Obscurus,Initiate,Seeker,Acolyte,Sentinel,Mystic,Ritualist,Emissary,Oracle,Phantom,Ascendant,Eternus").split(",");
 	var pointsWord = P.get("pl") || "Points", finWord = P.get("fin") || "";
-	WIDE = P.get("wide") === "1";
+	WIDE = P.get("wide") === "1" ? [Math.max(400, Math.min(3000, Number(P.get("w")) || 1658)), Math.max(120, Math.min(1000, Number(P.get("h")) || 290))] : null;
 	ACCENT = hex(P.get("col"), "#3fbf7f");
 	WIN = hex(P.get("cw"), "#61E761");
 	LOSS = hex(P.get("cl"), "#E05555");
