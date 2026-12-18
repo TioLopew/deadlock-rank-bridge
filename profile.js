@@ -178,17 +178,6 @@
 		});
 	}
 
-	function cached(key, ttl, load) {
-		var c = DLRPage.read(key, ttl);
-		if (c) return Promise.resolve(c.d);
-		return load().then(function (d) {
-			DLRPage.write(key, { d: d });
-			return d;
-		}, function (e) {
-			var old = DLRPage.read(key);
-			return old ? old.d : Promise.reject(e);
-		});
-	}
 	var MIN = 60 * 1000, HOUR = 60 * MIN, DAYMS = 24 * HOUR;
 
 	// hero id -> [name, small picture]; the same entry heroes.html keeps
@@ -221,77 +210,26 @@
 		}, function () { return null; });
 	}
 
-	// The match history, compact, newest first:
-	// [match id, hero, start, duration s, match mode, game mode, win, k, d, a, souls, last hits, denies, rank gain,
-	//  badge, placement match, demotion protection used, left the match]
-	// The last few players looked at keep theirs: a profile opened again shows it at once and asks for a fresh one
-	// after a couple of minutes (onUpdate gets it when it differs).
-	var MH_PREFIX = "dlr_pv_mh_", MH_KEEP = 16, MH_FRESH_MS = 45 * 1000, MH_MAX_MS = 30 * DAYMS;
-
-	function compact(list) {
-		var seen = {}, out = [];
-		(list || []).forEach(function (m) {
-			if (!m || seen[m.match_id]) return;
-			seen[m.match_id] = 1;
-			out.push([m.match_id, m.hero_id, m.start_time || 0, m.match_duration_s || 0, m.match_mode || 0, m.game_mode || 0,
-				m.player_team === m.match_result ? 1 : 0, m.player_kills || 0, m.player_deaths || 0, m.player_assists || 0,
-				m.net_worth || 0, m.last_hits || 0, m.denies || 0, typeof m.ranked_delta === "number" ? m.ranked_delta : null,
-				m.ranked_display_badge || 0, m.ranked_calibration_match || 0, m.ranked_used_demotion_protection ? 1 : 0,
-				m.abandoned_time_s > 0 ? 1 : 0]);
-		});
-		return out.sort(function (a, b) { return b[2] - a[2]; });
-	}
-
-	// the stored histories but this player's, oldest first
-	function otherHistories(acc) {
-		var out = [];
-		try {
-			for (var i = 0; i < localStorage.length; i++) {
-				var k = localStorage.key(i);
-				if (k && k.indexOf(MH_PREFIX) === 0 && k !== MH_PREFIX + acc) {
-					var e = DLRPage.read(k, MH_MAX_MS * 10);
-					out.push([k, e ? e.at : 0]);
-				}
-			}
-		} catch (e) { }
-		return out.sort(function (a, b) { return a[1] - b[1]; }).map(function (x) { return x[0]; });
-	}
-
-	function keepHistory(acc, list) {
-		var others = otherHistories(acc);
-		others.slice(0, Math.max(0, others.length - (MH_KEEP - 1))).forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { } });
-		var text = JSON.stringify({ at: Date.now(), d: list });
-		try {
-			localStorage.setItem(MH_PREFIX + acc, text);
-		} catch (e) {
-			// storage full: the other players' copies go first
-			otherHistories(acc).forEach(function (k) { try { localStorage.removeItem(k); } catch (x) { } });
-			try { localStorage.setItem(MH_PREFIX + acc, text); } catch (x) { }
-		}
-	}
-
+	// The match history (pvdata.js: the same rows and store as the game's profile page), newest first. A kept one
+	// shows at once; a fresh one is asked for after a short while (onUpdate gets it when it differs).
 	function historySig(list) {
 		return list.length + ":" + (list[0] ? list[0][0] + ":" + list[0][13] : "");
 	}
 
 	function matchHistory(acc, onUpdate) {
 		try { localStorage.removeItem("dlr_pv_mh"); } catch (e) { }   // the single copy of the first version
-		var kept = DLRPage.read(MH_PREFIX + acc, MH_MAX_MS);
-		var load = kept && Date.now() - kept.at < MH_FRESH_MS ? null : api("/v1/players/" + acc + "/match-history").then(function (list) {
-			var out = compact(list);
-			keepHistory(acc, out);
-			return out;
+		return DLRPV.history(acc, false).then(function (h) {
+			// (a kept one that is not fresh: the look-up for the fresh one, already on its way, is waited for)
+			if (h.stale) DLRPV.history(acc, true).then(function (f) {
+				if (!f.failed && historySig(f.d) !== historySig(h.d)) onUpdate(f.d);
+			}, function () { });
+			return h.d;
 		});
-		if (!kept) return load;
-		if (load) load.then(function (out) { if (historySig(out) !== historySig(kept.d)) onUpdate(out); }, function () { });
-		return Promise.resolve(kept.d);
 	}
-	var M = { id: 0, hero: 1, t: 2, dur: 3, mode: 4, gmode: 5, win: 6, k: 7, d: 8, a: 9, nw: 10, lh: 11, dn: 12, delta: 13, badge: 14, cal: 15, prot: 16, left: 17 };
+	var M = DLRPV.M;
 
 	// the matches that count as games played (the game's own count: normal games, unranked / ranked / placement)
-	function counted(m) {
-		return m[M.gmode] === 1 && (m[M.mode] === 1 || m[M.mode] === 4 || m[M.mode] === 8);
-	}
+	var counted = DLRPV.counted;
 
 	function steamProfiles(accs) {
 		if (!accs.length) return Promise.resolve({});
@@ -399,7 +337,7 @@
 	function shootAverage(rows) {
 		var n = 0, a = 0, c = 0;
 		rows.forEach(function (x) {
-			if (typeof x.accu !== "number" || typeof x.hs !== "number") return;
+			if (!DLRPage.shoots(x.accu) || typeof x.hs !== "number") return;
 			n += x.n; a += x.accu * x.n; c += x.hs * x.n;
 		});
 		return n ? { acc: [a / n, null], hs: [c / n, null] } : { acc: null, hs: null };
