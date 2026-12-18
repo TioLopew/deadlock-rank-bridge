@@ -4,7 +4,7 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
 svg { display: block; }
 </style>
 <body>
-<script src="shared.js?v=da2c788e39"></script>
+<script src="shared.js?v=14b9ac2b9c"></script>
 <script>
 // Heroes / teammates tab of the profile page: heroes.html#acc=<account>&p=<title prefix>&q=<request id>
 //   &lang=<game language>&h=<"Heroes">&m=<"Teammates">&g=<"Games">
@@ -30,6 +30,7 @@ function heroNames(lang) {
 }
 
 // { heroes: [[id, games, wins, k, d, a], ...], mates: [[account, games, wins, name, avatar], ...] }, kept half an hour
+// (not kept when the teammates or their names failed to load: asked again next time)
 function load(acc) {
 	var key = "dlr_hp_" + acc, kept = DLRPage.read(key, PLAYER_MS);
 	if (kept) return Promise.resolve(kept.d);
@@ -39,6 +40,7 @@ function load(acc) {
 			.slice(0, ROWS)
 			.map(function (h) { return [h.hero_id, h.matches_played, h.wins || 0, h.kills || 0, h.deaths || 0, h.assists || 0]; });
 	});
+	var miss = false;
 	var mates = DLRPage.get("/v1/players/" + acc + "/mate-stats?same_party=true&min_matches_played=2").then(function (list) {
 		var top = (list || []).sort(function (a, b) { return b.matches_played - a.matches_played; }).slice(0, ROWS);
 		if (!top.length) return [];
@@ -50,12 +52,16 @@ function load(acc) {
 				return [m.mate_id, m.matches_played, m.wins || 0, p.personaname || String(m.mate_id), p.avatar || ""];
 			});
 		}, function () {
+			miss = true;
 			return top.map(function (m) { return [m.mate_id, m.matches_played, m.wins || 0, String(m.mate_id), ""]; });
 		});
-	}, function () { return []; });
+	}, function () {
+		miss = true;
+		return [];
+	});
 	return Promise.all([heroes, mates]).then(function (r) {
 		var d = { heroes: r[0], mates: r[1] };
-		DLRPage.write(key, { d: d });
+		if (!miss) DLRPage.write(key, { d: d });
 		return d;
 	});
 }
