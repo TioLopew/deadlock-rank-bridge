@@ -101,7 +101,7 @@ var DLRPage = (function () {
 	var VIA_KEY = "dlr_via", VIA_MS = 6 * 3600 * 1000;
 	// no answer by FIRST_MS: the next way is asked as well; none by HEAD_MS, or no new data of the body for IDLE_MS:
 	// that way is cut; a slow but moving download goes on (a big match history takes long on a slow line)
-	var FIRST_MS = 10000, HEAD_MS = 35000, IDLE_MS = 10000, MAX_MS = 120000;
+	var FIRST_MS = 3500, HEAD_MS = 35000, IDLE_MS = 10000, MAX_MS = 120000;
 	var PROXY_FAIL = [502, 503, 504];
 
 	function viaWay() {
