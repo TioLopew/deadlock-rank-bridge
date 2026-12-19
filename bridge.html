@@ -243,9 +243,11 @@ function peak(points) {
 // ---------- leaderboard ----------
 // Valve's leaderboards are per region (deadlock-api: Europe, Asia, NAmerica, SAmerica, Oceania) and per season; an
 // entry has a name and the accounts it may be (possible_account_ids). The player's region is the one they played most
-// in lately (/region, kept a week). The place is looked for in the current season's board, else in the one before.
+// in lately (/region, kept a week). possible_account_ids is everyone who ever had that name (over a hundred for a short
+// one), so a place counts only when the player's rank points fit it: the board goes by them, and the players around the
+// place whose name only one account has tell how many it takes.
 // The answer per player is kept an hour: [place, region, season number], or null.
-var LB_PREFIX = "dlr_lb_", REGION_PREFIX = "dlr_region_";
+var LB_PREFIX = "dlr_lb2_", LB_NEAR = 4, LB_OFF = 3000, REGION_PREFIX = "dlr_region_";
 var LB_KEEP_MS = 3600 * 1000, REGION_KEEP_MS = 7 * 24 * 3600 * 1000;
 var boards = {};   // region|leaderboard id -> { at, entries } while the page stays loaded
 
@@ -283,15 +285,56 @@ function board(region, id) {
 	});
 }
 
-function placeIn(entries, acc) {
-	var n = Number(acc);
-	for (var i = 0; i < entries.length; i++) if ((entries[i].possible_account_ids || []).indexOf(n) >= 0) return entries[i].rank;
-	return 0;
+// the rank points of these accounts this season: { account: points }
+function flats(accs) {
+	return get("/v1/players/rank?account_ids=" + accs.join(","), "rank").then(function (list) {
+		var out = {};
+		(list || []).forEach(function (r) {
+			var f = r && r.last_match && r.last_match.player_rank_final_flat_progress;
+			if (typeof f === "number" && f > 0 && !oldSeason(r)) out[r.account_id] = f;
+		});
+		return out;
+	});
 }
 
-function leaderboardPlace(acc) {
+// the place of the account with these rank points: of the entries that may be his, the one whose neighbours have about
+// as many (the first ten places have no upper end), or 0
+function placeOf(entries, acc, flat) {
+	var n = Number(acc), maybe = [], ask = {};
+	entries.forEach(function (e, i) {
+		if (maybe.length >= 4 || (e.possible_account_ids || []).indexOf(n) < 0) return;
+		var near = [];
+		[-1, 1].forEach(function (step) {
+			for (var k = i + step, got = 0; k >= 0 && k < entries.length && got < LB_NEAR; k += step) {
+				var ids = entries[k].possible_account_ids || [];
+				if (ids.length !== 1 || ids[0] === n) continue;
+				near.push(ids[0]);
+				ask[ids[0]] = 1;
+				got++;
+			}
+		});
+		maybe.push([e.rank, near]);
+	});
+	if (!maybe.length) return Promise.resolve(0);
+	return flats(Object.keys(ask)).then(function (f) {
+		var best = 0, off = Infinity;
+		maybe.forEach(function (m) {
+			var v = m[1].map(function (a) { return f[a]; }).filter(Boolean).sort(function (a, b) { return a - b; });
+			if (!v.length) return;
+			var d = flat - v[Math.floor(v.length / 2)];
+			if (d < -LB_OFF || (d > LB_OFF && m[0] > 10) || Math.abs(d) >= off) return;
+			off = Math.abs(d);
+			best = m[0];
+		});
+		return best;
+	});
+}
+
+// g: the player's rank now (the profile job's "g")
+function leaderboardPlace(acc, g) {
 	var kept = readKept(LB_PREFIX + acc, LB_KEEP_MS);
 	if (kept) return Promise.resolve(kept.v);
+	if (!g || g[4] || !(g[1] > 0)) return Promise.resolve(null);
 	var region = readKept(REGION_PREFIX + acc, REGION_KEEP_MS);
 	// (a region the mod did not know is looked up again, not kept for the week)
 	var regionLoad = region && region.v ? Promise.resolve(region.v) : get("/v1/players/" + acc + "/region", "region").then(function (r) {
@@ -301,17 +344,10 @@ function leaderboardPlace(acc) {
 	});
 	return regionLoad.then(function (reg) {
 		if (!reg) return null;
-		var list = DLRPage.seasons(), cur = DLRPage.seasonAt(Date.now() / 1000), i = list.indexOf(cur);
-		var prev = i > 0 ? list[i - 1] : null;
+		var cur = DLRPage.seasonAt(Date.now() / 1000);
 		return board(reg, cur.lb || 0).then(function (entries) {
-			var place = placeIn(entries, acc);
-			if (place) return [place, reg, cur.n];
-			if (!prev || !prev.lb) return null;
-			return board(reg, prev.lb).then(function (old) {
-				var pl = placeIn(old, acc);
-				return pl ? [pl, reg, prev.n] : null;
-			});
-		});
+			return placeOf(entries, acc, g[1]);
+		}).then(function (place) { return place ? [place, reg, cur.n] : null; });
 	}).then(function (v) {
 		keepValue(LB_PREFIX + acc, v);
 		return v;
@@ -341,7 +377,7 @@ function cfgMessage() {
 
 // Kept caches of a player's look-ups (each { at, ... }): dropped CACHE_KEEP_MS after they were taken. Of the players'
 // entries (a hover card's data, about 1 KB each with the per-hero games) the PLAYER_MAX seen latest stay.
-var CACHE_PREFIXES = ["dlr_lb_", "dlr_region_", "dlr_pv_hs_", "dlr_pv_hs2_", "dlr_pv_mt_", "dlr_ps_", "dlr_hp_"];
+var CACHE_PREFIXES = ["dlr_lb_", "dlr_lb2_", "dlr_region_", "dlr_pv_hs_", "dlr_pv_hs2_", "dlr_pv_mt_", "dlr_ps_", "dlr_hp_"];
 var CACHE_KEEP_MS = 14 * 24 * 3600 * 1000, PLAYER_MAX = 1000;
 
 function pruneCaches(keepMs) {
@@ -619,7 +655,7 @@ var jobs = {
 			}
 		}, function () { });
 		// the leaderboard place, for the profile page only (lb=1): one leaderboard is ~0.5 MB
-		var board = job.P.get("lb") === "1" ? leaderboardPlace(acc).then(function (d) { give({ k: "lb", d: d }); }, function () { }) : null;
+		var board = job.P.get("lb") === "1" ? progress.then(function () { return leaderboardPlace(acc, saved.g); }).then(function (d) { give({ k: "lb", d: d }); }, function () { }) : null;
 		Promise.all([stats, history, progress, board]).then(function () { job.send({ k: "done" }, 1); });
 	},
 
