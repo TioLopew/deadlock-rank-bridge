@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=fa25c43dfd"></script><script src="pvdata.js?v=aed5feea99"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
-//   bridge.html#job=<profile|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
+//   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
 // The page stays loaded between jobs: the game only changes the part after "#" and the next job starts at once.
 // Data comes from deadlock-api; results go back to Panorama through document.title, one short message at a time.
 // Ranked seasons (rank points scale, which season is on) come from shared.js. Badges go out as a code: a job with
@@ -437,7 +437,72 @@ function freshRanks(job, accs, known) {
 		.catch(function (e) { job.send({ k: "e", e: String(e) }, 1); });
 }
 
+// What the cards show of a kept player, small: { t, full, p, g, pk, f } (without the games per hero)
+function cardOf(e) {
+	var out = {};
+	["t", "full", "p", "g", "pk", "f"].forEach(function (k) { if (e[k]) out[k] = e[k]; });
+	return out;
+}
+
+// deadlock-api's per-hero stats of one player -> { t: [games, wins, last hits], hs: { hero: [games, wins] } }
+function heroTotals(list) {
+	var t = [0, 0, 0], hs = {};
+	list.forEach(function (h) {
+		if (h.hero_id && h.matches_played > 0) hs[h.hero_id] = [h.matches_played, h.wins || 0];
+		t[0] += h.matches_played || 0;
+		t[1] += h.wins || 0;
+		t[2] += Math.round((h.last_hits_per_min || 0) * (h.time_played || 0) / 60);
+	});
+	return { t: t, hs: hs };
+}
+
+function rates(list, dist) {
+	var accuracy = average(list, "accuracy"), hs = average(list, "crit_shot_rate");
+	if (accuracy === null && hs === null) return null;
+	return {
+		acc: [round(accuracy, 4), round(DLRPage.percentile(accuracy, dist && dist.accuracy), 1)],
+		hs: [round(hs, 4), round(DLRPage.percentile(hs, dist && dist.crit_shot_rate), 1)]
+	};
+}
+
+var PLAYERS_GROUP = 8;
+
 var jobs = {
+	// The players of a list (accs), for their cards before anyone opens one: everything kept goes out at once, the ones
+	// never looked at are then looked up several at a time (one answer has about 50 KB a player).
+	players: function (job) {
+		var accs = accounts(job).slice(0, 50), known = {}, missing = [];
+		job.send({ k: "hi" }, 0);
+		accs.forEach(function (acc) {
+			var e = stored(acc);
+			if (e && (e.t || e.p)) known[acc] = cardOf(e);
+			else missing.push(acc);
+		});
+		job.sendMap("pl", known, missing.length ? 0 : 1);
+		function more() {
+			if (current !== job) return;
+			var group = missing.splice(0, PLAYERS_GROUP);
+			if (!group.length) return job.send({ k: "done" }, 1);
+			Promise.all([get("/v1/players/hero-stats?account_ids=" + group.join(",") + "&game_mode=normal"), metrics()]).then(function (r) {
+				var by = {}, out = {};
+				(r[0] || []).forEach(function (h) { (by[h.account_id] || (by[h.account_id] = [])).push(h); });
+				group.forEach(function (acc) {
+					// (looked up by a card meanwhile: that one knows more)
+					if (!by[acc] || (stored(acc) || {}).t) return;
+					var e = stored(acc) || { full: 0, g: null }, x = heroTotals(by[acc]);
+					e.t = x.t;
+					e.hs = x.hs;
+					e.p = rates(by[acc], r[1]);
+					store(acc, e);
+					out[acc] = cardOf(e);
+				});
+				job.sendMap("pl", out, 0);
+				more();
+			}, function () { job.send({ k: "done" }, 1); });
+		}
+		if (missing.length) more();
+	},
+
 	// one player's profile: accuracy / headshot rate, total games / wins / last hits, rank progress and the ranked
 	// history (kept for the rank history chart; the game is told how many matches it has).
 	// What this browser already knows goes out first. deadlock-api's per-hero stats answer quickly; the full match
@@ -482,8 +547,7 @@ var jobs = {
 		var full = false;
 		var heroes = get("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal").then(function (list) {
 			// games / wins on each hero (the hover card shows the ones of the hero he has in a match)
-			var hs = {};
-			list.forEach(function (h) { if (h.hero_id && h.matches_played > 0) hs[h.hero_id] = [h.matches_played, h.wins || 0]; });
+			var x = heroTotals(list), hs = x.hs;
 			// (the full history has counted every match, deadlock-api's hero-stats only those it has the details of)
 			if (list.length && !full && !(saved.full && saved.hs)) {
 				saved.hs = hs;
@@ -492,21 +556,15 @@ var jobs = {
 			}
 			// stored totals from the full history beat fresh quick ones
 			if (!full && !saved.full && list.length) {
-				var t = [0, 0, 0];
-				list.forEach(function (h) {
-					t[0] += h.matches_played || 0;
-					t[1] += h.wins || 0;
-					t[2] += Math.round((h.last_hits_per_min || 0) * (h.time_played || 0) / 60);
-				});
-				saved.t = t;
+				saved.t = x.t;
 				store(acc, saved);
-				give({ k: "t", d: t, full: 0 });
+				give({ k: "t", d: x.t, full: 0 });
 			}
 			return list;
 		}, function () { return []; });
 		var stats = Promise.all([heroes, metrics()]).then(function (r) {
-			var accuracy = average(r[0], "accuracy"), hs = average(r[0], "crit_shot_rate"), dist = r[1];
-			if (accuracy === null && hs === null) {
+			var p = rates(r[0], r[1]);
+			if (!p) {
 				// (no rates: ones kept from before, with Graves' 0% in them, go too)
 				if (r[0].length && saved.p) {
 					saved.p = null;
@@ -514,10 +572,7 @@ var jobs = {
 				}
 				return;
 			}
-			saved.p = {
-				acc: [round(accuracy, 4), round(DLRPage.percentile(accuracy, dist && dist.accuracy), 1)],
-				hs: [round(hs, 4), round(DLRPage.percentile(hs, dist && dist.crit_shot_rate), 1)]
-			};
+			saved.p = p;
 			store(acc, saved);
 			give({ k: "p", d: saved.p });
 		});
