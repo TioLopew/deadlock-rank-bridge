@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=606c14ace9"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=36458e3c6f"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -729,15 +729,28 @@ var jobs = {
 				job.send({ k: "sum", d: DLRPV.summary(h.d, saved && saved.g, f), stale: h.stale ? 1 : 0, total: sel.length, dcs: 1 }, 0);
 				// (after the rows: those are what is waited for)
 				job.sendList("rows", sel.slice(from, from + n).map(function (m) { return DLRPV.row(m, st); }), 0, { from: from, total: sel.length });
+				// (b=1: the items kept of these matches right with them, nothing to ask or wait for)
+				if (P.get("b") === "1") {
+					var here = DLRPV.keptBuilds(acc, sel.slice(from, from + n).map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean), true);
+					job.sendMap("mv", DLRPV.mvps(acc, Object.keys(here)), 0);
+					job.sendMap("b", here, 0);
+				}
 				job.sendList("dc", dc, 1, { n: dc.length });
 			}, fail);
 		} else if (part === "b") {
 			var ids = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 20);
 			// (k "mv" first: the matches the player was an MVP or key player of, id -> 1, 2 or 3)
-			var bad = null;
-			DLRPV.builds(acc, ids, function (e) { bad = e; }).then(function (out) {
+			// (the kept ones go out before the others are asked for)
+			var bad = null, sent = {};
+			DLRPV.builds(acc, ids, function (e) { bad = e; }, function (known) {
+				sent = known;
+				job.sendMap("mv", DLRPV.mvps(acc, Object.keys(known)), 0);
+				job.sendMap("b", known, 0);
+			}).then(function (out) {
+				var rest = {};
+				Object.keys(out).forEach(function (id) { if (!sent[id]) rest[id] = out[id]; });
 				job.sendMap("mv", DLRPV.mvps(acc, ids), 0);
-				job.sendMap("b", out, bad ? 0 : 1);
+				job.sendMap("b", rest, bad ? 0 : 1);
 				if (bad) fail(bad);
 			}, fail);
 		} else if (part === "one") {
