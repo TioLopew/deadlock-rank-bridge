@@ -442,32 +442,55 @@ var DLRPV = (function () {
 	// unlocks / upgrades in it too (one id per ability), which the mod leaves out (not shop items): a normal match ends
 	// with 12 shop items at most, Street Brawl with more (15 or so). The builds that cut at 12 (abilities in) were
 	// kept under "dlr_pv_builds" (profile.html's)
-	var BUILDS_KEY = "dlr_pv_builds2", BUILD_MAX = 24, BUILDS_MAX = 2500, BUILDS_MS = 365 * DAYMS;
-	function builds(acc, ids, onFail) {
-		var failed = null, kept = (DLRPage.read(BUILDS_KEY, BUILDS_MS) || {}).m || {}, mvp = mvpStore(), out = {}, want = [];
-		ids.forEach(function (id) {
-			var b = kept[acc + ":" + id];
-			if (b) out[id] = b;
-			// (a build kept before the mod knew of MVPs: the match once more, for that)
-			if (!b || mvp[acc + ":" + id] === undefined) want.push(id);
+	var BUILDS_KEY = "dlr_pv_builds2", BUILD_MAX = 24, BUILDS_MAX = 4000, BUILDS_MS = 365 * DAYMS;
+	function buildStore() {
+		return (DLRPage.read(BUILDS_KEY, BUILDS_MS) || {}).m || {};
+	}
+	// add: { "<account>:<match>": [items, place] } to what is kept by now (read anew: another job can have written since)
+	function keepBuilds(add) {
+		var names = Object.keys(add), kept = buildStore(), mvp = mvpStore();
+		if (!names.length) return;
+		names.forEach(function (k) { kept[k] = add[k][0]; mvp[k] = add[k][1]; });
+		[kept, mvp].forEach(function (o) {
+			var keys = Object.keys(o);
+			if (keys.length > BUILDS_MAX) keys.slice(0, keys.length - BUILDS_MAX).forEach(function (k) { delete o[k]; });
 		});
+		DLRPage.write(BUILDS_KEY, { m: kept });
+		DLRPage.write(MVP_KEY, { m: mvp });
+	}
+	// the builds kept of these matches: { id: items }; sure: only those nothing is left to ask about
+	function keptBuilds(acc, ids, sure) {
+		var kept = buildStore(), mvp = mvpStore(), out = {};
+		ids.forEach(function (id) {
+			var k = acc + ":" + id;
+			// (a build kept before the mod knew of MVPs: the match once more, for that)
+			if (kept[k] && (!sure || mvp[k] !== undefined)) out[id] = kept[k];
+		});
+		return out;
+	}
+	// onKept({ id: items }): the kept ones, at once, when others have to be asked for
+	function builds(acc, ids, onFail, onKept) {
+		var failed = null, out = keptBuilds(acc, ids), sure = keptBuilds(acc, ids, true);
+		var want = ids.filter(function (id) { return !sure[id]; });
 		if (!want.length) return Promise.resolve(out);
+		if (onKept && Object.keys(out).length) onKept(Object.assign({}, out));
 		return api("/v1/matches/metadata?match_ids=" + want.slice(0, 20).join(",") + "&include_player_items=true&include_player_info=true&include_info=false" +
 			"&account_ids=" + acc + "&only_filtered_players=true").then(function (list) {
+			var add = {};
 			(list || []).forEach(function (m) {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
-				if (!pl) return;
-				var items = out[m.match_id] = finalItems(pl.items);
+				var items = pl ? finalItems(pl.items) : [];
 				if (!items.length) return;
-				kept[acc + ":" + m.match_id] = items;
-				mvp[acc + ":" + m.match_id] = num(pl.mvp_rank);
+				out[m.match_id] = items;
+				add[acc + ":" + m.match_id] = [items, num(pl.mvp_rank)];
 			});
-			[kept, mvp].forEach(function (o) {
-				var keys = Object.keys(o);
-				if (keys.length > BUILDS_MAX) keys.slice(0, keys.length - BUILDS_MAX).forEach(function (k) { delete o[k]; });
+			// (fetched whole before, one by one: kept with the others, the bulk answer can lack it for good)
+			var all = caps();
+			want.forEach(function (id) {
+				var c = all[id] && all[id].f ? capOf(id, acc) : null;
+				if (c && c[4] && c[4].length && !add[acc + ":" + id]) add[acc + ":" + id] = [c[4], num(c[5])];
 			});
-			DLRPage.write(BUILDS_KEY, { m: kept });
-			DLRPage.write(MVP_KEY, { m: mvp });
+			keepBuilds(add);
 			return out;
 		}, function (e) { failed = e || new Error("builds"); }).then(function () {
 			// (not in deadlock-api's answer: what the game's own post-game table told)
@@ -957,7 +980,7 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
 		stats: stats, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
