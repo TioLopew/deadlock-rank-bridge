@@ -714,8 +714,10 @@ var DLRPV = (function () {
 	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
 	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
 	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600;
-	function untilPlayed(acc, key, ttl, load) {
+	// (old: what is kept, whatever its age, or a rejection: nothing is asked)
+	function untilPlayed(acc, key, ttl, load, old) {
 		var c = DLRPage.read(key, PLAYED_MS);
+		if (old) return c && c.d ? Promise.resolve(c.d) : Promise.reject("none kept");
 		if (!c || (c.d && c.d.miss)) return DLRPage.cached(key, ttl, load);
 		return history(acc, false).then(function (h) {
 			var m = h.d[0], end = m ? m[M.t] + m[M.dur] : 0;
@@ -729,9 +731,11 @@ var DLRPV = (function () {
 	// deadlock-api's hero-stats only count the matches it has the details of (often half of a player's or fewer), so
 	// games, wins and all else a match history tells come from the whole history (the same matches as the matches tab
 	// lists for these filters); damage and the hit rates, which only hero-stats have, are of the matches it knows.
-	function heroStats(acc, season, mode) {
-		return Promise.all([heroRates(acc, season, mode).catch(function () { return null; }),
-			history(acc, true, 10 * MIN).catch(function () { return null; })]).then(function (r) {
+	function heroStats(acc, season, mode, old) {
+		var mine = old ? readKept(acc) : history(acc, true, 10 * MIN).catch(function () { return null; });
+		return Promise.all([heroRates(acc, season, mode, old).catch(function () { return null; }), mine]).then(function (r) {
+			// (old 2: not without the numbers only hero-stats have)
+			if (old && (!r[1] || (old === 2 && !r[0]))) return Promise.reject("none kept");
 			var rates = r[0], nat = natives(acc).length > 0;
 			if (!r[1] && !nat) return rates || Promise.reject("stats");
 			var range = seasonRange(season), by = {}, known = {};
@@ -760,7 +764,7 @@ var DLRPV = (function () {
 		});
 	}
 	// the same rows from hero-stats alone
-	function heroRates(acc, season, mode) {
+	function heroRates(acc, season, mode, old) {
 		var q = rangeQuery(seasonRange(season)) + (mode ? "&match_mode=" + mode : "");
 		return untilPlayed(acc, "dlr_pv_hs2_" + acc + "_" + season + "_" + mode, 10 * MIN, function () {
 			return api("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal" + q).then(function (list) {
@@ -774,14 +778,14 @@ var DLRPV = (function () {
 						Math.round((x.last_hits_per_min || 0) * mins), Math.round((x.denies_per_match || 0) * x.matches_played), x.matches_played, x.matches_played];
 				}).sort(function (a, b) { return b[1] - a[1]; });
 			});
-		});
+		}, old);
 	}
 
 	// all-time totals (or one hero's) for the stats tab: { t: [games, wins, k, d, a, objective dmg, hero dmg, souls,
 	// last hits, denies, matches the damage is of, matches the kills / deaths / assists / last hits / denies are of],
 	// acc: [value, percentile], hs: [value, percentile], h: [[hero, games]] }
-	function stats(acc, hero) {
-		return heroStats(acc, "all", "").then(function (rows) {
+	function stats(acc, hero, old) {
+		return heroStats(acc, "all", "", old ? 2 : false).then(function (rows) {
 			var sel = hero ? rows.filter(function (x) { return x[0] === hero; }) : rows, t = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 			var shoot = [0, 0, 0];
 			sel.forEach(function (x) {
@@ -829,9 +833,10 @@ var DLRPV = (function () {
 
 	// { r: [[account, name, games, wins, last played together, friend]], s: [party games, party wins, solo games, solo
 	// wins] (side "with") , b: [name, games, wins] best duo }
-	function mates(acc, side, season) {
+	function mates(acc, side, season, old) {
 		var key = "dlr_pv_mt_2_" + acc + "_" + side + "_" + season;
-		return untilPlayed(acc, key, 15 * MIN, function () { return loadMates(acc, side, season); }).then(function (d) {
+		return untilPlayed(acc, key, 15 * MIN, function () { return loadMates(acc, side, season); }, old).then(function (d) {
+			if (old) return d;
 			// (names missing: the next look asks again rather than keep account numbers for a quarter of an hour)
 			if (d && d.miss) try { localStorage.setItem(key, JSON.stringify({ d: d, at: Date.now() - 14 * MIN })); } catch (x) { }
 			return d;
