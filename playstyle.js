@@ -124,9 +124,13 @@ function scores(pl, comm) {
 	});
 }
 
-// DLRStyle.load(acc) -> { sc: [6 scores or null], all: 0 | 1 }
+// DLRStyle.load(acc) -> { sc: [6 scores or null], all: 0 | 1 }; load(acc, true): of what is kept, whatever its age
 var DLRStyle = {
-	load: function (acc) {
+	load: function (acc, old) {
+		if (old) {
+			var k = ["dlr_ps_" + acc, "dlr_ps_comm", "dlr_ps_curve"].map(function (x) { return (DLRPage.read(x, 14 * DAY * 1000) || {}).d; });
+			return k[0] && k[1] && k[2] ? Promise.resolve({ sc: scores(k[0], [k[1], k[2]]), all: k[0].all || 0 }) : Promise.reject("none kept");
+		}
 		return Promise.all([player(acc), community()]).then(function (r) { return { sc: scores(r[0], r[1]), all: r[0].all || 0 }; });
 	}
 };
