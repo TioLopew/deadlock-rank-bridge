@@ -243,7 +243,7 @@
 	// what the bridge page keeps for this player (its profile job runs while the game shows the profile)
 	function bridgeData() {
 		var e = DLRPage.read("dlr_player_" + ACC) || {};
-		var lb = DLRPage.read("dlr_lb_" + ACC, HOUR * 6);
+		var lb = DLRPage.read("dlr_lb2_" + ACC, HOUR * 6);
 		return { g: e.g || null, p: e.p || null, pk: e.pk || null, lb: lb ? lb.v : null };
 	}
 
@@ -1086,7 +1086,7 @@
 				(S.tab === "showcase" && JSON.stringify(before.g) !== JSON.stringify(bd.g))) showTab(S.tab);
 		}
 		window.addEventListener("storage", function (e) {
-			if (!e.key || e.key === "dlr_player_" + ACC || e.key === "dlr_lb_" + ACC) freshBridge();
+			if (!e.key || e.key === "dlr_player_" + ACC || e.key === "dlr_lb2_" + ACC) freshBridge();
 		});
 		var polls = 0, poll = setInterval(function () {
 			freshBridge();
