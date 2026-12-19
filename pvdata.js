@@ -212,8 +212,25 @@ var DLRPV = (function () {
 	// player in localStorage (NAT_MAX newest, NAT_ACCS players), they go into the history wherever deadlock-api lacks
 	// them (a match it has not got yet, or never), so a player's own matches are all there whatever deadlock-api has:
 	// with what the game tells (no kills / deaths / assists, no rank points), marked M.nat.
-	var NAT_PREFIX = "dlr_pv_nat_", NAT_MAX = 3000, NAT_ACCS = 40;
+	// (kept under another name up to 2026-12: their dates could have day and month swapped. Such a date always has a
+	// day up to 12, so only the rows with a later one, or with day = month, are taken over; the game shows the others
+	// again.)
+	var NAT_PREFIX = "dlr_pv_nat2_", NAT_OLD = "dlr_pv_nat_", NAT_MAX = 3000, NAT_ACCS = 40;
 	function natives(acc) {
+		try {
+			var old = localStorage.getItem(NAT_OLD + acc);
+			if (old !== null) {
+				var o = JSON.parse(old);
+				localStorage.removeItem(NAT_OLD + acc);
+				if (o && Array.isArray(o.d) && localStorage.getItem(NAT_PREFIX + acc) === null) {
+					o.d = o.d.filter(function (n) {
+						var t = new Date(n[2] * 1000);
+						return t.getDate() > 12 || t.getDate() === t.getMonth() + 1;
+					});
+					localStorage.setItem(NAT_PREFIX + acc, JSON.stringify(o));
+				}
+			}
+		} catch (x) { }
 		try {
 			var e = JSON.parse(localStorage.getItem(NAT_PREFIX + acc) || "null");
 			return e && Array.isArray(e.d) ? e.d : [];
@@ -301,7 +318,7 @@ var DLRPV = (function () {
 			// (its post-game table was seen, or it was fetched by itself: its numbers are known after all)
 			var c = n[0] && kept[n[0]] && kept[n[0]].a ? kept[n[0]].a[acc] : null;
 			add.push([n[0] || -n[2], n[1], n[2], n[3], lp ? 1 : n[4], n[5], n[6], c ? c[0] : null, c ? c[1] : null, c ? c[2] : null,
-				n[7] || (c ? c[3] : 0), 0, 0, null, 0, 0, 0, 0, c ? 2 : 1, lp]);
+				(c && c[3]) || (n[7] < 1000 ? n[7] * 1000 : n[7]), 0, 0, null, 0, 0, 0, 0, c ? 2 : 1, lp]);
 		});
 		if (!add.length) return list;
 		return list.concat(add).sort(function (a, b) { return b[M.t] - a[M.t]; });
@@ -420,13 +437,14 @@ var DLRPV = (function () {
 	}
 
 	// ---------- final builds ----------
-	// match id -> the last 24 item ids, bought order, sold ones left out; kept a week. The list has the hero's ability
+	// match id -> the last 24 item ids, bought order, sold ones left out; a match over does not change: kept for good (the
+	// BUILDS_MAX newest looked up; one deadlock-api had no items of yet is not kept). The list has the hero's ability
 	// unlocks / upgrades in it too (one id per ability), which the mod leaves out (not shop items): a normal match ends
 	// with 12 shop items at most, Street Brawl with more (15 or so). The builds that cut at 12 (abilities in) were
 	// kept under "dlr_pv_builds" (profile.html's)
-	var BUILDS_KEY = "dlr_pv_builds2", BUILD_MAX = 24;
-	function builds(acc, ids) {
-		var kept = (DLRPage.read(BUILDS_KEY, 7 * DAYMS) || {}).m || {}, mvp = mvpStore(), out = {}, want = [];
+	var BUILDS_KEY = "dlr_pv_builds2", BUILD_MAX = 24, BUILDS_MAX = 2500, BUILDS_MS = 365 * DAYMS;
+	function builds(acc, ids, onFail) {
+		var failed = null, kept = (DLRPage.read(BUILDS_KEY, BUILDS_MS) || {}).m || {}, mvp = mvpStore(), out = {}, want = [];
 		ids.forEach(function (id) {
 			var b = kept[acc + ":" + id];
 			if (b) out[id] = b;
@@ -439,22 +457,26 @@ var DLRPV = (function () {
 			(list || []).forEach(function (m) {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
 				if (!pl) return;
-				out[m.match_id] = kept[acc + ":" + m.match_id] = finalItems(pl.items);
+				var items = out[m.match_id] = finalItems(pl.items);
+				if (!items.length) return;
+				kept[acc + ":" + m.match_id] = items;
 				mvp[acc + ":" + m.match_id] = num(pl.mvp_rank);
 			});
 			[kept, mvp].forEach(function (o) {
 				var keys = Object.keys(o);
-				if (keys.length > 600) keys.slice(0, keys.length - 600).forEach(function (k) { delete o[k]; });
+				if (keys.length > BUILDS_MAX) keys.slice(0, keys.length - BUILDS_MAX).forEach(function (k) { delete o[k]; });
 			});
 			DLRPage.write(BUILDS_KEY, { m: kept });
 			DLRPage.write(MVP_KEY, { m: mvp });
 			return out;
-		}, function () { return out; }).then(function () {
+		}, function (e) { failed = e || new Error("builds"); }).then(function () {
 			// (not in deadlock-api's answer: what the game's own post-game table told)
 			want.forEach(function (id) {
 				var c = capOf(id, acc);
 				if (!(out[id] && out[id].length) && c && c[4] && c[4].length) out[id] = c[4];
 			});
+			// (no answer: the matches still without a build are not ones without a build)
+			if (failed && onFail && want.some(function (id) { return !out[id]; })) onFail(failed);
 			return out;
 		});
 	}
@@ -464,7 +486,7 @@ var DLRPV = (function () {
 	// what the game's own post-game table told)
 	var MVP_KEY = "dlr_pv_mvp";
 	function mvpStore() {
-		return (DLRPage.read(MVP_KEY, 7 * DAYMS) || {}).m || {};
+		return (DLRPage.read(MVP_KEY, BUILDS_MS) || {}).m || {};
 	}
 	function mvps(acc, ids) {
 		var by = mvpStore(), out = {};
@@ -689,7 +711,17 @@ var DLRPV = (function () {
 		return r ? "&min_unix_timestamp=" + r[0] + (r[1] ? "&max_unix_timestamp=" + r[1] : "") : "";
 	}
 
-	var cached = DLRPage.cached;
+	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
+	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
+	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600;
+	function untilPlayed(acc, key, ttl, load) {
+		var c = DLRPage.read(key, PLAYED_MS);
+		if (!c || (c.d && c.d.miss)) return DLRPage.cached(key, ttl, load);
+		return history(acc, false).then(function (h) {
+			var m = h.d[0], end = m ? m[M.t] + m[M.dur] : 0;
+			return DLRPage.cached(key, end && c.at / 1000 > end + PLAYED_LAG_S ? PLAYED_MS : ttl, load);
+		}, function () { return DLRPage.cached(key, ttl, load); });
+	}
 
 	// rows: [hero, games, wins, k, d, a, souls a game, hero damage a game, seconds played, last played, accuracy,
 	// headshot rate, total hero damage, total objective damage, total souls, last hits, denies, matches the damage is
@@ -699,7 +731,7 @@ var DLRPV = (function () {
 	// lists for these filters); damage and the hit rates, which only hero-stats have, are of the matches it knows.
 	function heroStats(acc, season, mode) {
 		return Promise.all([heroRates(acc, season, mode).catch(function () { return null; }),
-			history(acc, true).catch(function () { return null; })]).then(function (r) {
+			history(acc, true, 10 * MIN).catch(function () { return null; })]).then(function (r) {
 			var rates = r[0], nat = natives(acc).length > 0;
 			if (!r[1] && !nat) return rates || Promise.reject("stats");
 			var range = seasonRange(season), by = {}, known = {};
@@ -730,7 +762,7 @@ var DLRPV = (function () {
 	// the same rows from hero-stats alone
 	function heroRates(acc, season, mode) {
 		var q = rangeQuery(seasonRange(season)) + (mode ? "&match_mode=" + mode : "");
-		return cached("dlr_pv_hs2_" + acc + "_" + season + "_" + mode, 10 * MIN, function () {
+		return untilPlayed(acc, "dlr_pv_hs2_" + acc + "_" + season + "_" + mode, 10 * MIN, function () {
 			return api("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal" + q).then(function (list) {
 				return (list || []).filter(function (x) { return x.matches_played > 0; }).map(function (x) {
 					var mins = (x.time_played || 0) / 60, per = mins / x.matches_played;
@@ -798,23 +830,53 @@ var DLRPV = (function () {
 	// { r: [[account, name, games, wins, last played together, friend]], s: [party games, party wins, solo games, solo
 	// wins] (side "with") , b: [name, games, wins] best duo }
 	function mates(acc, side, season) {
-		var key = "dlr_pv_mt_" + acc + "_" + side + "_" + season;
-		return cached(key, 15 * MIN, function () { return loadMates(acc, side, season); }).then(function (d) {
+		var key = "dlr_pv_mt_2_" + acc + "_" + side + "_" + season;
+		return untilPlayed(acc, key, 15 * MIN, function () { return loadMates(acc, side, season); }).then(function (d) {
 			// (names missing: the next look asks again rather than keep account numbers for a quarter of an hour)
 			if (d && d.miss) try { localStorage.setItem(key, JSON.stringify({ d: d, at: Date.now() - 14 * MIN })); } catch (x) { }
 			return d;
 		});
 	}
 
+	// Who queued together: deadlock-api only tells it of players whose Steam friends are public (same_party), so a
+	// private profile looked as if every game was alone. The matches themselves tell too: someone met PARTY_MIN times
+	// or more in the same team, (almost) never in the other one, and in matches right after one another (a pause of
+	// PARTY_PAUSE_S at most), a fifth of them at least. (Against players with public friends: the same games, 1332 by
+	// this and 1312 by the friends.)
+	var PARTY_MIN = 4, PARTY_PAUSE_S = 45 * 60;
+	function regulars(mates, enemies, mh) {
+		var against = {}, at = {}, order = mh.slice().sort(function (a, b) { return a[M.t] - b[M.t]; });
+		(enemies || []).forEach(function (x) { against[x.enemy_id] = x.matches_played; });
+		order.forEach(function (m, i) { at[m[M.id]] = i; });
+		return (mates || []).filter(function (x) {
+			var n = x.matches_played, runs = 0, s;
+			if (n < PARTY_MIN || n < 4 * (against[x.mate_id] || 0)) return false;
+			s = (x.matches || []).map(function (id) { return at[id]; }).filter(function (i) { return i !== undefined; }).sort(function (a, b) { return a - b; });
+			for (var i = 1; i < s.length; i++) {
+				var p = order[s[i - 1]];
+				if (s[i] === s[i - 1] + 1 && order[s[i]][M.t] - p[M.t] - p[M.dur] < PARTY_PAUSE_S) runs++;
+			}
+			return runs >= Math.max(2, n / 5);
+		});
+	}
+
 	function loadMates(acc, side, season) {
-		var q = rangeQuery(seasonRange(season)) + "&min_matches_played=2";
-		var req = side === "with" ? api("/v1/players/" + acc + "/mate-stats?same_party=true" + q) : api("/v1/players/" + acc + "/enemy-stats?" + q.slice(1));
+		var q = rangeQuery(seasonRange(season)), path = "/v1/players/" + acc, mine = history(acc, false).catch(function () { return { d: [] }; });
+		function none() { return []; }
+		var req = side !== "with" ? api(path + "/enemy-stats?min_matches_played=2" + q) :
+			Promise.all([api(path + "/mate-stats?same_party=true&min_matches_played=2" + q), api(path + "/mate-stats?min_matches_played=" + PARTY_MIN + q).catch(none),
+				api(path + "/enemy-stats?min_matches_played=2" + q).catch(none), mine]).then(function (r) {
+				var list = (r[0] || []).slice(), have = {};
+				list.forEach(function (x) { have[x.mate_id] = 1; });
+				return list.concat(regulars(r[1], r[2], r[3].d).filter(function (x) { return !have[x.mate_id]; }));
+			});
 		var load = req.then(function (list) {
 			return (list || []).map(function (x) { return [side === "with" ? x.mate_id : x.enemy_id, x.matches_played, x.wins || 0, x.matches || []]; })
-				.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 60);
+				.sort(function (a, b) { return b[1] - a[1]; });
 		});
-		return Promise.all([load, history(acc, false).catch(function () { return { d: [] }; })]).then(function (r) {
-			var list = r[0], mh = r[1].d, startOf = {};
+		return Promise.all([load, mine]).then(function (r) {
+			// (every one counts for the games in a party, the 60 met most are listed)
+			var whole = r[0], list = whole.slice(0, 60), mh = r[1].d, startOf = {};
 			mh.forEach(function (m) { startOf[m[M.id]] = m[M.t]; });
 			return steamProfiles([Number(acc)].concat(list.map(function (x) { return x[0]; }))).then(function (by) {
 				var friends = {};
@@ -827,7 +889,7 @@ var DLRPV = (function () {
 				var out = { r: rows, miss: list.some(function (x) { return !(by[x[0]] && by[x[0]].n); }) ? 1 : 0 };
 				if (side === "with") {
 					var r0 = seasonRange(season), party = {};
-					list.forEach(function (x) { x[3].forEach(function (id) { party[id] = 1; }); });
+					whole.forEach(function (x) { x[3].forEach(function (id) { party[id] = 1; }); });
 					var s = [0, 0, 0, 0];
 					mh.forEach(function (m) {
 						if (!counted(m) || (r0 && (m[M.t] < r0[0] || (r0[1] && m[M.t] >= r0[1])))) return;
@@ -891,7 +953,7 @@ var DLRPV = (function () {
 	}
 
 	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
-		stats: stats, mates: mates, counted: counted, keepHistory: keepHistory, readKept: readKept,
+		stats: stats, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
 })();
