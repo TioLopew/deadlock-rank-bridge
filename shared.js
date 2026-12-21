@@ -244,6 +244,10 @@ var DLRPage = (function () {
 	function viaMirror() {
 		return !!viaWay();
 	}
+	// the requests go through one of the mod's mirrors: all who use it may share deadlock-api's limit
+	function sharedWay() {
+		return !!(SELF || viaWay());
+	}
 
 	function get(path, family, fresh) {
 		var left = family ? cooldownLeft(family) : 0;
@@ -449,7 +453,7 @@ var DLRPage = (function () {
 	}
 
 	return {
-		params: params, tell: tell, esc: esc, read: read, write: write, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+		params: params, tell: tell, esc: esc, read: read, write: write, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
