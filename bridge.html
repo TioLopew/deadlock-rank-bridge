@@ -473,16 +473,38 @@ function accounts(job, param) {
 	return String(job.P.get(param || "accs") || "").split(",").filter(function (a) { return /^\d+$/.test(a); });
 }
 
-// looks the badges of accs up on deadlock-api, keeps them and sends those that differ from known; ends the job
-function freshRanks(job, accs, known) {
+// kept badges ([account, badge, age in ms]) as "account:badge:age in minutes" lists: the game takes them for as old as
+// they are, and still asks for the old ones
+function badgeLists(items) {
+	var parts = [], cur = "";
+	items.forEach(function (it) {
+		var text = it[0] + ":" + it[1] + ":" + Math.floor(it[2] / 60000);
+		if (cur && cur.length + text.length + 1 > MAX_MESSAGE) {
+			parts.push(cur);
+			cur = "";
+		}
+		cur += (cur ? "," : "") + text;
+	});
+	if (cur) parts.push(cur);
+	return parts;
+}
+// a kept badge (storedBadge) for badgeLists; one without a season flag (kept before seasons were known) goes out as
+// hours old: looked up again soon
+function keptBadge(job, acc, e) {
+	var age = Date.now() - e[1];
+	return [acc, badgeFor(job, e[0], e[2] !== 0, e[3] || 0), e.length > 2 ? age : Math.max(age, 4 * 3600 * 1000)];
+}
+
+// looks the badges of accs up on deadlock-api, keeps them and sends them all (also those that are as they were kept: the
+// game asks for them until it is told); ends the job
+function freshRanks(job, accs) {
 	get("/v1/players/rank?account_ids=" + accs.join(","), "rank")
 		.then(function (list) {
 			var fresh = {};
 			list.forEach(function (r) {
 				var badge = typeof r.badge === "number" ? r.badge : 0, old = oldSeason(r), streak = winStreak(r);
 				storeBadge(r.account_id, badge, old, streak);
-				badge = badgeFor(job, badge, old, streak);
-				if (known[r.account_id] !== badge) fresh[r.account_id] = badge;
+				fresh[r.account_id] = badgeFor(job, badge, old, streak);
 			});
 			job.sendMap("r", fresh, 1);
 		})
@@ -559,10 +581,12 @@ var jobs = {
 	// history (kept for the rank history chart; the game is told how many matches it has).
 	// What this browser already knows goes out first. deadlock-api's per-hero stats answer quickly; the full match
 	// history is exact but can take half a minute, so its totals replace the quick ones once it arrives.
+	// It ends with miss: 1 when the rank or the history did not come: the game asks again (what is kept went out anyway).
 	profile: function (job) {
 		var acc = job.P.get("acc");
 		var saved = stored(acc) || { t: null, full: 0, p: null, g: null };
-		var sent = {};
+		var sent = {}, missed = false;
+		function miss() { missed = true; }
 		// a message that repeats what already went out is skipped
 		function give(msg) {
 			var text = JSON.stringify(msg);
@@ -598,7 +622,7 @@ var jobs = {
 		if (oldHistory) give({ k: "h", d: oldHistory.p.length });
 		if (!saved.t && !saved.p && !saved.g) job.send({ k: "hi" }, 0);
 		// rank progress: badge and rank points after the latest ranked match
-		var progress = get("/v1/players/" + acc + "/rank").then(function (r) {
+		var progress = get("/v1/players/" + acc + "/rank", "prank").then(function (r) {
 			if (!r || typeof r.badge !== "number") return;
 			var fp = r.last_match && typeof r.last_match.player_rank_final_flat_progress === "number" ? r.last_match.player_rank_final_flat_progress : null;
 			// [badge, rank points, points into the subrank, points the subrank takes (both in the season of the
@@ -610,12 +634,12 @@ var jobs = {
 			storeBadge(acc, r.badge, old, streak);
 			store(acc, saved);
 			give({ k: "g", d: saved.g });
-		}, function () { });
+		}, miss);
 		if (Math.random() < 0.05) prune();
 		// deadlock-api's season list, at most once a day (the built-in one covers the seasons known when this was made)
 		DLRPage.loadSeasons();
 		var full = false;
-		var heroes = get("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal").then(function (list) {
+		var heroes = get("/v1/players/hero-stats?account_ids=" + acc + "&game_mode=normal", "hero").then(function (list) {
 			// games / wins on each hero (the hover card shows the ones of the hero he has in a match)
 			var x = heroTotals(list), hs = x.hs;
 			// (the full history has counted every match, deadlock-api's hero-stats only those it has the details of)
@@ -651,6 +675,7 @@ var jobs = {
 		// (its own 429 cooldown family: these run for every player of a match, and a 429 they meet must not hold up
 		// the profile page's look-ups)
 		var history = DLRPV.history(acc, true, PROFILE_MH_FRESH_MS, "pvbg").then(function (h) {
+			if (h.failed) miss();   // (the kept one, an older one)
 			// (with the matches the game itself showed, as the profile page counts them: one number in both)
 			var all = DLRPV.withNatives(acc, h.d), M = DLRPV.M, t = [0, 0, 0], byHero = {};
 			all.forEach(function (m) {
@@ -690,10 +715,10 @@ var jobs = {
 				store(acc, saved);
 				give({ k: "pk", d: pk });
 			}
-		}, function () { });
+		}, miss);
 		// the leaderboard place, for the profile page only (lb=1): one leaderboard is ~0.5 MB
 		var board = job.P.get("lb") === "1" ? progress.then(function () { return leaderboardPlace(acc, saved.g); }).then(function (d) { give({ k: "lb", d: d }); }, function () { }) : null;
-		Promise.all([stats, history, progress, board]).then(function () { return sus; }).then(function () { job.send({ k: "done" }, 1); });
+		Promise.all([stats, history, progress, board]).then(function () { return sus; }).then(function () { job.send(missed ? { k: "done", miss: 1 } : { k: "done" }, 1); });
 	},
 
 	// The cheat suspicion of a match's players (accs), all at once and before anything else about them: the kept ones at
@@ -944,46 +969,34 @@ var jobs = {
 			.catch(function (err) { job.send({ k: "e", e: String(err) }, 1); });
 	},
 
-	// rank badges of several players: those this browser keeps go out first, then the ones that changed
+	// rank badges of several players: those this browser keeps go out first, with their age, then the ones looked up
 	ranks: function (job) {
-		var accs = accounts(job), known = {};
+		var accs = accounts(job), kept = [];
 		accs.forEach(function (a) {
 			var e = storedBadge(a);
-			if (e) known[a] = badgeFor(job, e[0], e[2] !== 0, e[3] || 0);
+			if (e) kept.push(keptBadge(job, a, e));
 		});
 		if (Math.random() < 0.05) prune();
-		if (Object.keys(known).length) job.sendMap("r", known, 0);
-		else job.send({ k: "hi" }, 0);
-		freshRanks(job, accs, known);
+		badgeLists(kept).forEach(function (d) { job.send({ k: "b", d: d }, 0); });
+		if (!kept.length) job.send({ k: "hi" }, 0);
+		freshRanks(job, accs);
 	},
 
 	// every badge this browser keeps, most recently seen first, as "account:badge:age in minutes" lists: a screen
 	// of the game that just came up knows all of them at once. With since (a time), only the badges looked up from
 	// then on: a screen catching up with what other screens looked up meanwhile. Accounts in accs are looked up fresh.
 	allbadges: function (job) {
-		var now = Date.now(), items = [], accs = accounts(job), since = Number(job.P.get("since")) || 0;
+		var items = [], accs = accounts(job), since = Number(job.P.get("since")) || 0;
 		// mod builds with settings (sz=2) get them along with the badges
 		if (Number(job.P.get("sz")) >= 2) job.send(cfgMessage(), 0);
 		storedKeys(BADGE_PREFIX).forEach(function (acc) {
 			var e = storedBadge(acc);
-			// without a season flag (kept before seasons were known) it goes out as hours old: looked up again soon
-			if (e && e[1] >= since) items.push([acc, badgeFor(job, e[0], e[2] !== 0, e[3] || 0), e.length > 2 ? now - e[1] : Math.max(now - e[1], 4 * 3600 * 1000)]);
+			if (e && e[1] >= since) items.push(keptBadge(job, acc, e));
 		});
 		items.sort(function (a, b) { return a[2] - b[2]; });
-		var parts = [], cur = "", known = {};
-		items.forEach(function (it) {
-			known[it[0]] = it[1];
-			var text = it[0] + ":" + it[1] + ":" + Math.floor(it[2] / 60000);
-			if (cur && cur.length + text.length + 1 > MAX_MESSAGE) {
-				parts.push(cur);
-				cur = "";
-			}
-			cur += (cur ? "," : "") + text;
-		});
-		if (cur) parts.push(cur);
-		var last = accs.length ? -1 : parts.length - 1;
+		var parts = badgeLists(items), last = accs.length ? -1 : parts.length - 1;
 		parts.forEach(function (d, i) { job.send({ k: "b", d: d }, i === last ? 1 : 0); });
-		if (accs.length) freshRanks(job, accs, known);
+		if (accs.length) freshRanks(job, accs);
 		else if (!parts.length) job.send({ k: "done" }, 1);
 	}
 };
