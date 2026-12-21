@@ -33,9 +33,19 @@ var DLRPage = (function () {
 		}
 	}
 
+	// Keeps text under key; false: it could not. Storage full: the page makes room (DLRPage.makeRoom, bridge.html: what
+	// can be looked up again goes; at most every ROOM_MS, or whenever it must) and it is tried once more.
+	var ROOM_MS = 60 * 1000, roomAt = 0;
+	function put(key, text, must) {
+		try { localStorage.setItem(key, text); return true; } catch (x) { }
+		if (typeof self_.makeRoom !== "function" || (!must && Date.now() - roomAt < ROOM_MS)) return false;
+		roomAt = Date.now();
+		try { self_.makeRoom(); } catch (x) { }
+		try { localStorage.setItem(key, text); return true; } catch (x) { return false; }
+	}
 	function write(key, value) {
 		value.at = Date.now();
-		try { localStorage.setItem(key, JSON.stringify(value)); } catch (x) { }
+		return put(key, JSON.stringify(value));
 	}
 
 	// what load() brings, kept under key for ttl; when the load fails, an older copy (up to KEEP_MS) beats nothing
@@ -268,7 +278,7 @@ var DLRPage = (function () {
 				var s = 0;
 				try { s = Number(r.headers.get("retry-after")); } catch (e) { s = 0; }
 				if (!(s > 0)) s = 60;
-				try { localStorage.setItem(COOLDOWN_PREFIX + family, JSON.stringify(Date.now() + Math.min(s, 3600) * 1000)); } catch (e) { }
+				put(COOLDOWN_PREFIX + family, JSON.stringify(Date.now() + Math.min(s, 3600) * 1000));
 			}
 			return r.status >= 200 && r.status < 300 ? r.data : Promise.reject("HTTP " + r.status);
 		}, function (e) {
@@ -324,7 +334,7 @@ var DLRPage = (function () {
 			if (e && e.list && e.list.length && Date.now() - e.at < SEASONS_MS) { seasonList = e.list; return Promise.resolve(seasonList); }
 		} catch (x) { }
 		if (typeof fetch !== "function") return Promise.resolve(seasons());
-		return get("/v1/assets/ranked-seasons")
+		return get("/v1/assets/ranked-seasons", "assets")
 			.then(function (list) {
 				var got = parseSeasons(list);
 				if (got.length) {
@@ -463,10 +473,11 @@ var DLRPage = (function () {
 		document.body.innerHTML = '<p class="msg">' + esc(text) + "</p>";
 	}
 
-	return {
-		params: params, tell: tell, esc: esc, read: read, write: write, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+	var self_ = {
+		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
 	};
+	return self_;
 })();
