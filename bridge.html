@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=735a6bcf4c"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=5e0cdbb226"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=735a6bcf4c"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=01e9b13f04"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -489,7 +489,7 @@ function freshRanks(job, accs, known) {
 		.catch(function (e) { job.send({ k: "e", e: String(e) }, 1); });
 }
 
-// What the cards show of a kept player, small: { t, full, p, g, pk, f } (without the games per hero)
+// What the cards show of a kept player, small: { t, full, p, g, pk, f, sus } (without the games per hero)
 function cardOf(e) {
 	var out = {};
 	["t", "full", "p", "g", "pk", "f", "sus"].forEach(function (k) { if (e[k]) out[k] = e[k]; });
@@ -651,7 +651,8 @@ var jobs = {
 		// (its own 429 cooldown family: these run for every player of a match, and a 429 they meet must not hold up
 		// the profile page's look-ups)
 		var history = DLRPV.history(acc, true, PROFILE_MH_FRESH_MS, "pvbg").then(function (h) {
-			var all = h.d, M = DLRPV.M, t = [0, 0, 0], byHero = {};
+			// (with the matches the game itself showed, as the profile page counts them: one number in both)
+			var all = DLRPV.withNatives(acc, h.d), M = DLRPV.M, t = [0, 0, 0], byHero = {};
 			all.forEach(function (m) {
 				if (!DLRPV.counted(m)) return;
 				var e = byHero[m[M.hero]] || (byHero[m[M.hero]] = [0, 0]);
@@ -867,7 +868,7 @@ var jobs = {
 			both(function (old) { return DLRPV.stats(acc, Number(P.get("hero")) || 0, old); }, function (r, fin) { job.send({ k: "stats", d: r }, fin); });
 		} else if (part === "sus") {
 			// (the build of 2026-12-21 asked for it here; later ones get it with the profile job)
-			Promise.all([DLRPV.susRows(acc), DLRPV.history(acc, true, 10 * 60 * 1000).catch(function () { return { d: [] }; })]).then(function (r) {
+			Promise.all([DLRPV.susRows(acc), DLRPV.history(acc, true, PROFILE_MH_FRESH_MS).catch(function () { return { d: null }; })]).then(function (r) {
 				job.send({ k: "sus", d: DLRPV.suspect(r[0], r[1].d, 0) }, 1);
 			}, fail);
 		} else {
