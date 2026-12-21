@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=36458e3c6f"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=419766fc35"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -377,7 +377,7 @@ function cfgMessage() {
 
 // Kept caches of a player's look-ups (each { at, ... }): dropped CACHE_KEEP_MS after they were taken. Of the players'
 // entries (a hover card's data, about 1 KB each with the per-hero games) the PLAYER_MAX seen latest stay.
-var CACHE_PREFIXES = ["dlr_lb_", "dlr_lb2_", "dlr_region_", "dlr_pv_hs_", "dlr_pv_hs2_", "dlr_pv_mt_", "dlr_ps_", "dlr_hp_"];
+var CACHE_PREFIXES = ["dlr_lb_", "dlr_lb2_", "dlr_region_", "dlr_pv_hs_", "dlr_pv_hs2_", "dlr_pv_sus1_", "dlr_pv_mt_", "dlr_ps_", "dlr_hp_"];
 var CACHE_KEEP_MS = 14 * 24 * 3600 * 1000, PLAYER_MAX = 1000;
 
 function pruneCaches(keepMs) {
@@ -797,6 +797,8 @@ var jobs = {
 			both(function (old) { return DLRStyle.load(acc, old); }, function (r, fin) { job.send({ k: "style", d: r }, fin); });
 		} else if (part === "stats") {
 			both(function (old) { return DLRPV.stats(acc, Number(P.get("hero")) || 0, old); }, function (r, fin) { job.send({ k: "stats", d: r }, fin); });
+		} else if (part === "sus") {
+			both(function (old) { return DLRPV.suspect(acc, old); }, function (r, fin) { job.send({ k: "sus", d: r }, fin); });
 		} else {
 			fail("part");
 		}
