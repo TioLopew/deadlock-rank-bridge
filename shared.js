@@ -98,22 +98,31 @@ var DLRPage = (function () {
 	// the gateway passes /v1/... to deadlock-api, and /v/v1/... to the Vercel mirror (should its own way to Cloudflare be
 	// cut as well)
 	var WAYS = (SELF ? [SELF, API, SELF + "/v", VERCEL] : [API, GATEWAY, GATEWAY && GATEWAY + "/v", VERCEL]).filter(function (w, i, all) { return w && all.indexOf(w) === i; });
-	var VIA_KEY = "dlr_via", VIA_MS = 6 * 3600 * 1000;
+	// (the straight way was only slow, not cut: SLOW_MS, twice as long each time it is slow again soon after)
+	var VIA_KEY = "dlr_via", VIA_MS = 6 * 3600 * 1000, SLOW_MS = 10 * 60 * 1000, SLOW_AGAIN_MS = 3600 * 1000;
 	// no answer by FIRST_MS: the next way is asked as well; none by HEAD_MS, or no new data of the body for IDLE_MS:
 	// that way is cut; a slow but moving download goes on (a big match history takes long on a slow line)
 	var FIRST_MS = 3500, HEAD_MS = 35000, IDLE_MS = 10000, MAX_MS = 120000;
 	var PROXY_FAIL = [502, 503, 504];
 
+	// how long the kept way { w, t, c: 1 the straight way was cut, n: times in a row it was only slow } holds
+	function viaMs(v) {
+		return v.c ? VIA_MS : Math.min(VIA_MS, SLOW_MS * Math.pow(2, (v.n || 1) - 1));
+	}
 	function viaWay() {
 		try {
 			var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
-			return v && Date.now() - v.t < VIA_MS && WAYS.indexOf(v.w) > 0 ? v.w : "";
+			return v && Date.now() - v.t < viaMs(v) && WAYS.indexOf(v.w) > 0 ? v.w : "";
 		} catch (e) { return ""; }
 	}
 
-	function keepWay(w) {
+	function keepWay(w, cut) {
 		try {
-			if (w && w !== WAYS[0]) localStorage.setItem(VIA_KEY, JSON.stringify({ w: w, t: Date.now() }));
+			if (w && w !== WAYS[0]) {
+				var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
+				var again = v && v.n && Date.now() - v.t < viaMs(v) + SLOW_AGAIN_MS;
+				localStorage.setItem(VIA_KEY, JSON.stringify(cut ? { w: w, t: Date.now(), c: 1 } : { w: w, t: Date.now(), n: again ? v.n + 1 : 1 }));
+			}
 			else localStorage.removeItem(VIA_KEY);
 		} catch (e) { }
 	}
@@ -194,7 +203,7 @@ var DLRPage = (function () {
 	function apiFetch(path, fresh) {
 		var kept = viaWay(), order = kept ? [kept].concat(WAYS.filter(function (w) { return w !== kept; })) : WAYS.slice();
 		return new Promise(function (resolve, reject) {
-			var next = 0, running = [], over = false, lastErr = null, lastAnswer = null;
+			var next = 0, running = [], over = false, cut = false, lastErr = null, lastAnswer = null;
 			function finish() {
 				over = true;
 				running.forEach(function (r) { r.abort(); });
@@ -215,16 +224,18 @@ var DLRPage = (function () {
 					if (over) return;
 					if (PROXY_FAIL.indexOf(x.status) >= 0 && (running.length || next < order.length)) {
 						lastAnswer = x;
+						cut = cut || way === WAYS[0];
 						return failed();
 					}
 					finish();
 					// (the kept way is written only when the way changes: its time is when the switch happened)
-					if (way !== (kept || WAYS[0])) keepWay(way);
+					if (way !== (kept || WAYS[0])) keepWay(way, cut);
 					resolve(x);
 				}, function (e) {
 					running = running.filter(function (r) { return r !== f; });
 					if (over) return;
 					lastErr = e;
+					cut = cut || way === WAYS[0];
 					failed();
 				});
 				return true;
