@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=735a6bcf4c"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=01e9b13f04"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=5d02b77431"></script><script src="playstyle.js?v=0984345dde"></script><script src="pvdata.js?v=92f5335e01"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -109,7 +109,7 @@ function metrics() {
 	} catch (e) { }
 	return get("/v1/analytics/player-stats/metrics", "analytics").then(function (d) {
 		var keep = { accuracy: d.accuracy, crit_shot_rate: d.crit_shot_rate };
-		try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), d: keep })); } catch (e) { }
+		DLRPage.put(key, JSON.stringify({ t: Date.now(), d: keep }));
 		return keep;
 	}, function () { return null; });
 }
@@ -148,7 +148,15 @@ function stored(acc) {
 
 function store(acc, e) {
 	e.at = Date.now();
-	try { localStorage.setItem(STORE_PREFIX + acc, JSON.stringify(e)); } catch (x) { }
+	DLRPage.put(STORE_PREFIX + acc, JSON.stringify(e));
+}
+
+// only these fields (names) of e into what is kept of the player now: a job that runs for long does not take away what
+// another panel's page has found out about him meanwhile
+function storeFields(acc, e, names) {
+	var now = stored(acc) || { t: null, full: 0, p: null, g: null };
+	names.forEach(function (n) { now[n] = e[n]; });
+	store(acc, now);
 }
 
 // rank badges (tier * 10 + subrank, 0 = no rank) are kept the same way: account -> [badge, time looked up, 1 when
@@ -191,7 +199,7 @@ function storedBadge(acc) {
 
 // [badge, time, old season, win streak]
 function storeBadge(acc, badge, old, streak) {
-	try { localStorage.setItem(BADGE_PREFIX + acc, JSON.stringify([badge, Date.now(), old ? 1 : 0, streak || 0])); } catch (x) { }
+	DLRPage.put(BADGE_PREFIX + acc, JSON.stringify([badge, Date.now(), old ? 1 : 0, streak || 0]));
 }
 
 // every key of the browser storage that starts with prefix, without the prefix
@@ -230,7 +238,7 @@ function storeHistory(acc, points) {
 				.slice(0, others.length - HISTORY_MAX + 1)
 				.forEach(function (it) { localStorage.removeItem(HISTORY_PREFIX + it[0]); });
 		}
-		localStorage.setItem(HISTORY_PREFIX + acc, JSON.stringify({ at: Date.now(), p: points }));
+		DLRPage.put(HISTORY_PREFIX + acc, JSON.stringify({ at: Date.now(), p: points }));
 	} catch (x) { }
 }
 
@@ -286,7 +294,7 @@ function readKept(key, ttl) {
 }
 
 function keepValue(key, value) {
-	try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), v: value })); } catch (x) { }
+	DLRPage.put(key, JSON.stringify({ at: Date.now(), v: value }));
 }
 
 function board(region, id) {
@@ -419,6 +427,7 @@ function freeSpace() {
 		prunePlayers(200);
 	} catch (x) { }
 }
+DLRPage.makeRoom = freeSpace;
 
 // now and then drop players, badges, histories and caches nobody looked at for a long time
 function prune() {
@@ -557,7 +566,7 @@ var jobs = {
 			if (current !== job) return;
 			var group = missing.splice(0, PLAYERS_GROUP);
 			if (!group.length) return job.send({ k: "done" }, 1);
-			Promise.all([get("/v1/players/hero-stats?account_ids=" + group.join(",") + "&game_mode=normal"), metrics()]).then(function (r) {
+			Promise.all([get("/v1/players/hero-stats?account_ids=" + group.join(",") + "&game_mode=normal", "hero"), metrics()]).then(function (r) {
 				var by = {}, out = {};
 				(r[0] || []).forEach(function (h) { (by[h.account_id] || (by[h.account_id] = [])).push(h); });
 				group.forEach(function (acc) {
@@ -611,7 +620,7 @@ var jobs = {
 			var d = DLRPV.suspect(susList, susHist, saved.g && saved.g[0]);
 			saved.sus = d;
 			saved.susAt = Date.now();
-			store(acc, saved);
+			storeFields(acc, saved, ["sus", "susAt"]);
 			give({ k: "sus", d: d });
 		}
 		function susAsk(fresh) {
@@ -632,7 +641,7 @@ var jobs = {
 			// [.., win streak (current season)]
 			saved.g = [r.badge, fp, pr ? pr.pts : null, pr ? pr.need : null, old ? 1 : 0, t ? DLRPage.seasonAt(t).n : 0, streak];
 			storeBadge(acc, r.badge, old, streak);
-			store(acc, saved);
+			storeFields(acc, saved, ["g"]);
 			give({ k: "g", d: saved.g });
 		}, miss);
 		if (Math.random() < 0.05) prune();
@@ -645,13 +654,14 @@ var jobs = {
 			// (the full history has counted every match, deadlock-api's hero-stats only those it has the details of)
 			if (list.length && !full && !(saved.full && saved.hs)) {
 				saved.hs = hs;
-				store(acc, saved);
+				storeFields(acc, saved, ["hs"]);
 				give({ k: "hs", d: hs });
 			}
 			// stored totals from the full history beat fresh quick ones
 			if (!full && !saved.full && list.length) {
 				saved.t = x.t;
-				store(acc, saved);
+				// (another page has counted his whole history meanwhile: that stays)
+				if (!(stored(acc) || {}).full) storeFields(acc, saved, ["t"]);
 				give({ k: "t", d: x.t, full: 0 });
 			}
 			return list;
@@ -662,12 +672,12 @@ var jobs = {
 				// (no rates: ones kept from before, with Graves' 0% in them, go too)
 				if (r[0].length && saved.p) {
 					saved.p = null;
-					store(acc, saved);
+					storeFields(acc, saved, ["p"]);
 				}
 				return;
 			}
 			saved.p = p;
-			store(acc, saved);
+			storeFields(acc, saved, ["p"]);
 			give({ k: "p", d: saved.p });
 		});
 		// the history the mod's profile page keeps on disk too (one taken in the last PROFILE_MH_FRESH_MS counts as
@@ -698,7 +708,7 @@ var jobs = {
 			saved.t = t;
 			saved.full = 1;
 			saved.hs = byHero;
-			store(acc, saved);
+			storeFields(acc, saved, ["f", "t", "full", "hs"]);
 			give({ k: "t", d: t, full: 1 });
 			give({ k: "hs", d: byHero });
 			susHist = all;
@@ -712,7 +722,7 @@ var jobs = {
 			var pk = peak(points);
 			if (pk) {
 				saved.pk = pk;
-				store(acc, saved);
+				storeFields(acc, saved, ["pk"]);
 				give({ k: "pk", d: pk });
 			}
 		}, miss);
@@ -936,13 +946,8 @@ var jobs = {
 			if (/^[a-z]{1,16}$/.test(k) && (typeof c[k] === "boolean" || (typeof c[k] === "string" && /^[a-z0-9]{1,12}$/.test(c[k])))) kept[k] = c[k];
 		});
 		var text = JSON.stringify({ at: at, c: kept });
-		try {
-			localStorage.setItem(CFG_KEY, text);
-		} catch (x) {
-			// (storage full: room is made, and the settings tried again; still no room: the game is told, it tries later)
-			freeSpace();
-			try { localStorage.setItem(CFG_KEY, text); } catch (y) { return job.send({ k: "e", e: "storage full" }, 1); }
-		}
+		// (storage full, and no room to be made: the game is told, it tries later)
+		if (!DLRPage.put(CFG_KEY, text, true)) return job.send({ k: "e", e: "storage full" }, 1);
 		job.send({ k: "cfg", d: kept, at: at }, 1);
 	},
 
@@ -960,10 +965,10 @@ var jobs = {
 			if (c && Date.now() - c.at < PARTY_KEEP_MS) return job.send({ k: "party", d: c.g }, 1);
 		} catch (x) { }
 		job.send({ k: "hi" }, 0);
-		get("/v1/players/steam?account_ids=" + all.join(","))
+		get("/v1/players/steam?account_ids=" + all.join(","), "steam")
 			.then(function (profiles) {
 				var groups = friendGroups(profiles || [], sides);
-				try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), g: groups })); } catch (x) { }
+				DLRPage.put(key, JSON.stringify({ at: Date.now(), g: groups }));
 				job.send({ k: "party", d: groups }, 1);
 			})
 			.catch(function (err) { job.send({ k: "e", e: String(err) }, 1); });
