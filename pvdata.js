@@ -469,7 +469,83 @@ var DLRPV = (function () {
 		return out;
 	}
 	// onKept({ id: items }): the kept ones, at once, when others have to be asked for
+	// ids already on their way (see ahead) are waited for, not asked for twice
 	function builds(acc, ids, onFail, onKept) {
+		var way = flights.filter(function (f) { return f.acc === String(acc) && ids.some(function (id) { return f.ids[id]; }); });
+		if (!way.length) return askBuilds(acc, ids, onFail, onKept);
+		var have = keptBuilds(acc, ids), told = {};
+		if (onKept && Object.keys(have).length) {
+			onKept(Object.assign({}, have));
+			told = have;
+		}
+		return Promise.all(way.map(function (f) { return f.p; })).then(function (came) {
+			var out = Object.assign({}, told), left = [];
+			ids.forEach(function (id) {
+				var i = -1;
+				way.forEach(function (f, j) { if (f.ids[id]) i = j; });
+				if (i >= 0 && came[i].out[id]) out[id] = came[i].out[id];
+				else if (i < 0 || came[i].bad) left.push(id);
+			});
+			if (!left.length) return out;
+			return askBuilds(acc, left, onFail).then(function (r) { return Object.assign(out, r); });
+		});
+	}
+	// The items of matches somebody is about to look at, asked for ahead, 20 a request, the newest first; onCome(ids,
+	// { id: items }) as each comes. A match is asked for this way once in AHEAD_MS.
+	var flights = [], AHEAD_MS = 5 * 60 * 1000, AHEAD_MAX = 40, aheadAt = {};
+	function ahead(acc, ids, onCome) {
+		var now = Date.now(), sure = keptBuilds(acc, ids, true);
+		var want = ids.filter(function (id) { return !sure[id] && !(now - aheadAt[acc + ":" + id] < AHEAD_MS); }).slice(0, AHEAD_MAX);
+		for (var i = 0; i < want.length; i += 20) (function (part) {
+			var f = { acc: String(acc), ids: {} }, bad = null;
+			part.forEach(function (id) { f.ids[id] = 1; aheadAt[acc + ":" + id] = now; });
+			f.p = askBuilds(acc, part, function (e) { bad = e; }).then(function (out) {
+				flights.splice(flights.indexOf(f), 1);
+				if (bad) part.forEach(function (id) { delete aheadAt[acc + ":" + id]; });
+				if (onCome && Object.keys(out).length) onCome(part, out);
+				return { out: out, bad: bad };
+			});
+			flights.push(f);
+		})(want.slice(i, i + 20));
+	}
+
+	// The items of several matches, short enough for one page title (30 matches; as plain ids they took five, a quarter
+	// of a second each, and an object of match ids goes out the oldest first). list: [match id, items, MVP place], in
+	// the order they are to come. -> [{ k: "B", i: the items there are, 7 digits (base 36) each, m: per match its id
+	// (7 digits), MVP place, number of items (1 digit each), and per item its place in i (2 digits) }]
+	function b36(n, len) {
+		var s = Number(n).toString(36);
+		while (s.length < len) s = "0" + s;
+		return s;
+	}
+	function packItems(list, max) {
+		var out = [], at = {}, n = 0, cur = null;
+		list.forEach(function (x) {
+			var items = x[1].slice(-BUILD_MAX), add = items.filter(function (it, j) { return at[it] === undefined && items.indexOf(it) === j; }).length;
+			if (!cur || cur.i.length + cur.m.length + add * 7 + 9 + items.length * 2 > max || n + add > 1295) {
+				cur = { k: "B", i: "", m: "" };
+				out.push(cur);
+				at = {};
+				n = 0;
+			}
+			cur.m += b36(x[0], 7) + b36(x[2], 1) + b36(items.length, 1);
+			items.forEach(function (it) {
+				if (at[it] === undefined) {
+					at[it] = n++;
+					cur.i += b36(it, 7);
+				}
+				cur.m += b36(at[it], 2);
+			});
+		});
+		return out;
+	}
+	// what packItems takes, of these matches in this order
+	function itemList(acc, ids, by) {
+		var mv = mvps(acc, ids);
+		return ids.filter(function (id) { return by[id] && by[id].length; }).map(function (id) { return [id, by[id], mv[id] || 0]; });
+	}
+
+	function askBuilds(acc, ids, onFail, onKept) {
 		var failed = null, out = keptBuilds(acc, ids), sure = keptBuilds(acc, ids, true);
 		var want = ids.filter(function (id) { return !sure[id]; });
 		if (!want.length) return Promise.resolve(out);
@@ -1100,7 +1176,7 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, ahead: ahead, packItems: packItems, itemList: itemList, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
 		stats: stats, susRows: susRows, suspect: suspect, susHolds: susHolds, suspicion: suspicion, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
