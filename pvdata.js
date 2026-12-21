@@ -832,19 +832,20 @@ var DLRPV = (function () {
 	// the score is their weighted sum put on a 0-99 scale. There are no known
 	// cheaters behind it, so it says how unusual the numbers are, no more; without unusual shooting it stays low.
 	// per hero: hit share of the shots at heroes, headshots among the hits, K/D, damage a minute, each at rank tier 6 and
-	// how it goes with the tier (ln, a tier)
+	// how it goes with the tier (ln, a tier); then how far players' own aim and headshots on him spread (ln), and what a
+	// single match's aim / headshot share reaches once in a thousand
 	/*SUS*/
-	var SUS_HERO = {1:[0.312,0.019,0.169,-0.009,1.10,0.008,938,0.003],2:[0.238,0.022,0.132,-0.008,1.02,0.033,1045,0.005],3:[0.287,0.023,0.147,-0.006,1.39,0.023,1090,0.017],4:[0.295,0.031,0.158,0.002,0.90,0.012,1225,-0.000],6:[0.267,0.024,0.167,0.006,0.95,0.002,810,-0.011],7:[0.249,0.013,0.140,-0.011,1.16,0.050,863,0.027],8:[0.193,0.017,0.158,-0.006,0.81,0.011,1051,-0.003],10:[0.318,0.034,0.208,0.001,0.92,0.026,1029,0.023],11:[0.255,0.028,0.208,0.008,0.82,0.008,717,-0.015],12:[0.201,0.031,0.161,0.007,0.73,0.013,681,0.003],13:[0.288,0.016,0.170,0.004,1.48,0.008,994,0.008],14:[0.375,0.022,0.281,-0.008,1.18,0.032,872,0.024],15:[0.222,0.042,0.171,0.025,0.92,0.009,922,-0.009],16:[0.228,0.026,0.133,-0.013,1.33,0.017,952,0.020],17:[0.244,0.043,0.173,-0.002,1.44,0.019,1046,0.019],18:[0.192,0.017,0.141,-0.002,0.86,-0.003,768,0.003],19:[0.379,0.046,0.135,-0.013,1.19,0.025,987,0.017],20:[0.245,0.027,0.136,0.004,0.83,0.041,742,0.028],25:[0.297,0.015,0.189,-0.008,1.17,0.019,968,0.010],27:[0.200,0.025,0.141,-0.012,1.09,0.020,972,0.020],31:[0.261,0.030,0.183,0.019,1.18,0.022,939,0.003],35:[0.251,0.044,0.200,0.008,0.86,0.049,853,0.036],50:[0.207,0.035,0.136,-0.001,1.06,0.047,1073,0.025],52:[0.375,0.026,0.162,-0.002,1.18,0.034,831,0.021],58:[0.238,0.022,0.151,-0.015,1.25,0.051,917,0.026],60:[0.189,0.014,0.144,-0.011,0.94,0.030,909,0.009],63:[0.327,0.029,0.170,-0.003,1.30,0.039,896,0.030],64:[0.206,0.024,0.197,-0.005,1.22,0.002,1084,0.009],65:[0.258,0.025,0.149,0.002,1.22,0.048,955,0.018],66:[0.231,0.013,0.164,-0.011,1.17,0.003,1037,0.003],67:[0.286,0.059,0.281,-0.001,0.72,0.005,778,-0.023],69:[0.330,0.044,0.270,0.001,0.92,0.018,804,0.005],72:[0.244,0.019,0.167,-0.008,0.96,0.013,870,-0.000],77:[0.215,0.034,0.233,-0.007,1.13,0.016,1053,0.019],78:[0.229,0.011,0.170,-0.013,1.31,0.006,1199,0.007],79:[0.263,0.040,0.241,0.009,0.78,0.014,622,-0.002],80:[0.405,0.029,0.168,-0.014,1.18,0.025,928,0.016],81:[0.313,0.034,0.316,-0.023,1.04,0.054,1092,0.025],84:[0.208,0.027,0.168,-0.005,0.80,0.017,984,-0.002],85:[0.257,0.049,0.211,0.001,0.98,0.015,1001,0.010],86:[0.277,0.057,0.233,-0.000,1.15,0.032,1032,0.022],87:[0.273,0.027,0.238,-0.002,0.62,0.001,562,0.002],88:[0.167,0.034,0.187,-0.003,1.14,0.015,964,0.006]};
+	var SUS_HERO = {1:[0.312,0.019,0.169,-0.009,1.10,0.008,938,0.003,0.17,0.18,0.663,0.424],2:[0.238,0.022,0.132,-0.008,1.02,0.033,1045,0.005,0.24,0.17,0.512,0.346],3:[0.287,0.023,0.147,-0.006,1.39,0.023,1090,0.017,0.17,0.17,0.536,0.389],4:[0.295,0.031,0.158,0.002,0.90,0.012,1225,-0.000,0.27,0.19,0.558,0.407],6:[0.267,0.024,0.167,0.006,0.95,0.002,810,-0.011,0.22,0.17,0.513,0.376],7:[0.249,0.013,0.140,-0.011,1.16,0.050,863,0.027,0.17,0.19,0.538,0.389],8:[0.193,0.017,0.158,-0.006,0.81,0.011,1051,-0.003,0.29,0.17,0.417,0.389],10:[0.318,0.034,0.208,0.001,0.92,0.026,1029,0.023,0.20,0.18,0.590,0.434],11:[0.255,0.028,0.208,0.008,0.82,0.008,717,-0.015,0.25,0.19,0.482,0.438],12:[0.201,0.031,0.161,0.007,0.73,0.013,681,0.003,0.25,0.17,0.427,0.381],13:[0.288,0.016,0.170,0.004,1.48,0.008,994,0.008,0.17,0.20,0.518,0.411],14:[0.375,0.022,0.281,-0.008,1.18,0.032,872,0.024,0.16,0.17,0.618,0.570],15:[0.222,0.042,0.171,0.025,0.92,0.009,922,-0.009,0.25,0.21,0.448,0.415],16:[0.228,0.026,0.133,-0.013,1.33,0.017,952,0.020,0.20,0.17,0.422,0.320],17:[0.244,0.043,0.173,-0.002,1.44,0.019,1046,0.019,0.21,0.13,0.451,0.393],18:[0.192,0.017,0.141,-0.002,0.86,-0.003,768,0.003,0.26,0.17,0.409,0.353],19:[0.379,0.046,0.135,-0.013,1.19,0.025,987,0.017,0.31,0.16,0.980,0.336],20:[0.245,0.027,0.136,0.004,0.83,0.041,742,0.028,0.25,0.19,0.457,0.344],25:[0.297,0.015,0.189,-0.008,1.17,0.019,968,0.010,0.18,0.18,0.509,0.423],27:[0.200,0.025,0.141,-0.012,1.09,0.020,972,0.020,0.32,0.17,0.483,0.374],31:[0.261,0.030,0.183,0.019,1.18,0.022,939,0.003,0.24,0.19,0.522,0.414],35:[0.251,0.044,0.200,0.008,0.86,0.049,853,0.036,0.28,0.17,0.514,0.430],50:[0.207,0.035,0.136,-0.001,1.06,0.047,1073,0.025,0.24,0.15,0.427,0.330],52:[0.375,0.026,0.162,-0.002,1.18,0.034,831,0.021,0.17,0.16,0.630,0.404],58:[0.238,0.022,0.151,-0.015,1.25,0.051,917,0.026,0.19,0.14,0.448,0.361],60:[0.189,0.014,0.144,-0.011,0.94,0.030,909,0.009,0.32,0.16,0.488,0.366],63:[0.327,0.029,0.170,-0.003,1.30,0.039,896,0.030,0.18,0.16,0.549,0.394],64:[0.206,0.024,0.197,-0.005,1.22,0.002,1084,0.009,0.18,0.13,0.368,0.387],65:[0.258,0.025,0.149,0.002,1.22,0.048,955,0.018,0.18,0.17,0.470,0.345],66:[0.231,0.013,0.164,-0.011,1.17,0.003,1037,0.003,0.24,0.16,0.452,0.371],67:[0.286,0.059,0.281,-0.001,0.72,0.005,778,-0.023,0.28,0.14,0.578,0.512],69:[0.330,0.044,0.270,0.001,0.92,0.018,804,0.005,0.21,0.16,0.573,0.544],72:[0.244,0.019,0.167,-0.008,0.96,0.013,870,-0.000,0.22,0.15,0.463,0.367],77:[0.215,0.034,0.233,-0.007,1.13,0.016,1053,0.019,0.28,0.14,0.459,0.492],78:[0.229,0.011,0.170,-0.013,1.31,0.006,1199,0.007,0.26,0.14,0.816,0.382],79:[0.263,0.040,0.241,0.009,0.78,0.014,622,-0.002,0.27,0.17,0.494,0.488],80:[0.405,0.029,0.168,-0.014,1.18,0.025,928,0.016,0.15,0.16,0.622,0.387],81:[0.313,0.034,0.316,-0.023,1.04,0.054,1092,0.025,0.20,0.10,0.533,0.600],84:[0.208,0.027,0.168,-0.005,0.80,0.017,984,-0.002,0.25,0.15,0.404,0.364],85:[0.257,0.049,0.211,0.001,0.98,0.015,1001,0.010,0.33,0.18,0.527,0.478],86:[0.277,0.057,0.233,-0.000,1.15,0.032,1032,0.022,0.24,0.16,0.505,0.500],87:[0.273,0.027,0.238,-0.002,0.62,0.001,562,0.002,0.28,0.17,0.543,0.491],88:[0.167,0.034,0.187,-0.003,1.14,0.015,964,0.006,0.24,0.12,0.331,0.380]};
 	var SUS_SD = {aim:0.199,head:0.143,kd:0.333,dmg:0.167,rep:0.177,jump:0.249}, SUS_REP = 0.131;
 	/*END SUS*/
-	var SUS_N = 50, SUS_MIN = 15, SUS_SHOTS = 200, SUS_FAR = 1.3, SUS_MID = 8, SUS_WIDE = 1.5;
+	var SUS_N = 50, SUS_MIN = 15, SUS_SHOTS = 200, SUS_FAR = 1.3, SUS_MID = 8, SUS_WIDE = 1.5, SUS_V = 2;
 	var SUS_W = { aim: 1, head: 1, rep: 0.6, kd: 0.7, dmg: 0.3, wr: 0.5, jump: 0.4 };
 
 	// rows: [hero, seconds, k, d, damage, shots at heroes, hits, headshots]; hist: compact history, newest first; tier 1-11
 	function suspicion(rows, hist, tier) {
 		var t = Math.max(1, Math.min(11, tier || 6)) - 6;
 		function usual(h, i) { return h[i] * Math.exp(h[i + 1] * t); }
-		var n = 0, shots = 0, hits = 0, eHits = 0, heads = 0, eHeads = 0, k = 0, d = 0, eKd = 0, dmg = 0, eDmg = 0, mins = 0, far = 0;
+		var n = 0, shots = 0, hits = 0, eHits = 0, heads = 0, eHeads = 0, k = 0, d = 0, eKd = 0, dmg = 0, eDmg = 0, mins = 0, far = 0, sdAim = 0, sdHead = 0, wild = 0, wildOn = {};
 		rows.forEach(function (r) {
 			var h = SUS_HERO[r[0]];
 			if (!h || !(r[5] >= SUS_SHOTS) || !(r[1] > 0)) return;
@@ -856,8 +857,14 @@ var DLRPV = (function () {
 			k += r[2]; d += r[3]; eKd += usual(h, 4);
 			dmg += r[4]; mins += r[1] / 60; eDmg += r[1] / 60 * usual(h, 6);
 			if (r[6] / r[5] / aim > SUS_FAR) far++;
+			sdAim += r[5] * w * aim * h[8]; sdHead += r[5] * w * aim * h[9];
+			if (r[6] / r[5] > h[10] || (r[6] >= 60 && r[7] / r[6] > h[11])) {
+				wild++;
+				wildOn[r[0]] = 1;
+			}
 		});
-		if (n < SUS_MIN) return { few: 1, n: n };
+		if (n < SUS_MIN) return { few: 1, n: n, v: SUS_V };
+		sdAim /= eHits; sdHead /= eHits;
 		eKd /= n;
 		function ln(a, b) { return b > 0 ? Math.log(Math.max(0.05, a / b)) : 0; }
 		var x = { aim: ln(hits, eHits), head: ln(heads, eHeads), kd: ln((k + 3) / (d + 3), eKd), dmg: ln(dmg, eDmg), rep: far / n - SUS_REP, jump: 0 };
@@ -872,43 +879,61 @@ var DLRPV = (function () {
 		});
 		if (k0 > 150 && d0 > 150) x.jump = ln((k1 + 10) / (d1 + 10), (k0 + 10) / (d0 + 10));
 		var sure = Math.sqrt(n / (n + 8)), z = { wr: g >= 30 ? (wins - g / 2) / Math.sqrt(g / 4 + Math.pow(0.035 * g, 2)) * sure : 0 };
-		for (var key in x) z[key] = x[key] / SUS_SD[key] * sure;
-		var shoot = 0, rest = 0, pts = {};
+		for (var key in x) z[key] = x[key] / (key === "aim" ? sdAim : key === "head" ? sdHead : SUS_SD[key]) * sure;
+		z.rep *= SUS_SD.aim / sdAim;
+		// the shooting counts up to 6 spreads each (aim under the usual takes a little off), all else together up to 6
+		var CAP = { aim: 6, head: 6, rep: 4.5 }, shoot = 0, rest = 0, pts = {};
 		for (var q in SUS_W) {
-			pts[q] = SUS_W[q] * Math.min(4.5, Math.max(q === "aim" || q === "head" ? -1 : 0, z[q]));
-			if (q === "aim" || q === "head" || q === "rep") shoot += pts[q]; else rest += pts[q];
+			pts[q] = SUS_W[q] * Math.min(CAP[q] || 4.5, Math.max(q === "aim" ? -1 : 0, z[q]));
+			if (CAP[q]) shoot += pts[q]; else rest += pts[q];
 		}
-		var s = Math.round(100 / (1 + Math.exp((SUS_MID - shoot - Math.min(6, rest)) / SUS_WIDE)));
+		// matches of a kind one in a thousand has: on several heroes that is no habit of playing one gun up close
+		pts.wild = Math.min(7, wild * (Object.keys(wildOn).length > 1 ? 1.5 : 0.4));
+		z.wild = wild > 1 ? 9 : 0;
+		var s = Math.round(100 / (1 + Math.exp((SUS_MID - shoot - pts.wild - Math.min(6, rest)) / SUS_WIDE)));
 		function p1(v) { return (v * 100).toFixed(1); }
 		function p0(v) { return String(Math.round(v * 100)); }
 		var says = {
 			aim: [p1(hits / shots), p1(eHits / shots)], head: [p1(heads / Math.max(1, hits)), p1(eHeads / Math.max(1, hits))],
-			rep: [p0(far / n), p0(SUS_REP)], kd: [(k / Math.max(1, d)).toFixed(2), eKd.toFixed(2)],
+			wild: [String(wild), String(n)], rep: [p0(far / n), p0(SUS_REP)], kd: [(k / Math.max(1, d)).toFixed(2), eKd.toFixed(2)],
 			dmg: [String(Math.round(dmg / mins)), String(Math.round(eDmg / mins))],
 			wr: [p0(wins / Math.max(1, g)), "50"], jump: [(k1 / Math.max(1, d1)).toFixed(2), (k0 / Math.max(1, d0)).toFixed(2)]
 		};
 		// what stands out (over 1.3 of the usual spread), the most telling first
 		var why = Object.keys(pts).filter(function (a) { return z[a] >= 1.3; }).sort(function (a, b) { return pts[b] - pts[a]; })
 			.map(function (a) { return [a, says[a][0], says[a][1]]; });
-		return { s: Math.min(99, s), n: n, w: why };
+		return { s: Math.min(99, s), n: n, w: why.slice(0, 7), v: SUS_V };
 	}
 
-	// one player's: deadlock-api's end numbers of his last matches (one request, about 20 KB), kept until he plays again
-	function suspect(acc, old) {
-		return untilPlayed(acc, "dlr_pv_sus1_" + acc, 3600 * 1000, function () {
-			var last = api("/v1/matches/metadata?account_ids=" + acc + "&only_filtered_players=true&include_player_final_stats=true&include_info=true" +
-				"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N);
-			return Promise.all([last, history(acc, true, 10 * MIN).catch(function () { return { d: [] }; })]).then(function (r) {
-				var rows = (r[0] || []).map(function (m) {
-					var p = (m.players || []).filter(function (x) { return String(x.account_id) === String(acc); })[0], f = p && p.final_stats;
-					var c = (f && f.custom_user_stats) || {}, a = "Enemy Hero Accuracy##";
-					return f ? [p.hero_id, m.duration_s || 0, num(f.kills), num(f.deaths), num(f.player_damage), num(c[a + "Shots"]), num(c[a + "Hits"]), num(c[a + "Headshots"])] : [0];
-				});
-				// (his rank: the badge of the newest ranked match)
-				var ranked = r[1].d.filter(function (m) { return m[M.badge] > 0; })[0];
-				return suspicion(rows, r[1].d, ranked ? Math.floor(ranked[M.badge] / 10) : 0);
+	// deadlock-api's end numbers of a player's last matches (one request, about 20 KB), as suspicion() takes them; two
+	// asking at once share it
+	var susAsked = {};
+	function susRows(acc) {
+		if (susAsked[acc]) return susAsked[acc];
+		var p = susAsked[acc] = DLRPage.get("/v1/matches/metadata?account_ids=" + acc + "&only_filtered_players=true&include_player_final_stats=true&include_info=true" +
+			"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N, "sus").catch(function (e) {
+			// (404: no such matches)
+			return /404/.test(String(e)) ? [] : Promise.reject(e);
+		}).then(function (list) {
+			return (list || []).map(function (m) {
+				var p = (m.players || []).filter(function (x) { return String(x.account_id) === String(acc); })[0], f = p && p.final_stats;
+				var c = (f && f.custom_user_stats) || {}, a = "Enemy Hero Accuracy##";
+				return f ? [p.hero_id, m.duration_s || 0, num(f.kills), num(f.deaths), num(f.player_damage), num(c[a + "Shots"]), num(c[a + "Hits"]), num(c[a + "Headshots"])] : [0];
 			});
-		}, old);
+		});
+		function gone() { delete susAsked[acc]; }
+		p.then(gone, gone);
+		return p;
+	}
+	// hist: his compact history (null: not here yet), badge: his rank when the history does not tell it
+	function suspect(rows, hist, badge) {
+		var ranked = (hist || []).filter(function (m) { return m[M.badge] > 0; })[0], b = ranked ? ranked[M.badge] : badge || 0;
+		return suspicion(rows, hist, Math.floor(b / 10));
+	}
+	// whether a score taken at (ms) still holds: this formula's, and nothing played since
+	function susHolds(d, at, hist) {
+		var m = hist && hist[0], end = m ? m[M.t] + m[M.dur] : 0;
+		return !!d && d.v === SUS_V && at / 1000 > end + PLAYED_LAG_S && Date.now() - at < PLAYED_MS;
 	}
 
 	// ---------- teammates / opponents ----------
@@ -1068,7 +1093,7 @@ var DLRPV = (function () {
 	}
 
 	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, heroStats: heroStats,
-		stats: stats, suspect: suspect, suspicion: suspicion, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
+		stats: stats, susRows: susRows, suspect: suspect, susHolds: susHolds, suspicion: suspicion, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
 		itemCards: itemCards, compactItem: compactItem };
 })();
