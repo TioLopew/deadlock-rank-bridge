@@ -560,7 +560,7 @@ var DLRPV = (function () {
 		// (the storage full: fewer of them)
 		for (; keep >= 10; keep = Math.floor(keep / 2)) {
 			ids.slice(keep).forEach(function (k) { delete all[k]; });
-			try { localStorage.setItem(CAPS_KEY, JSON.stringify({ m: all })); return n; } catch (x) { }
+			if (DLRPage.put(CAPS_KEY, JSON.stringify({ m: all }))) return n;
 		}
 		return 0;
 	}
@@ -589,7 +589,7 @@ var DLRPV = (function () {
 		var now = Date.now();
 		Object.keys(s.miss).forEach(function (k) { if (now - s.miss[k] > ONE_MISS_MS) delete s.miss[k]; });
 		s.steam = s.steam.filter(function (t) { return now - t < 3600 * 1000; });
-		try { localStorage.setItem(ONE_KEY, JSON.stringify(s)); } catch (x) { }
+		DLRPage.put(ONE_KEY, JSON.stringify(s));
 	}
 	function single(ids, startOf, onOne) {
 		var full = {}, all = caps();
