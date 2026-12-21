@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=5d02b77431"></script><script src="playstyle.js?v=0984345dde"></script><script src="pvdata.js?v=92f5335e01"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=5d02b77431"></script><script src="playstyle.js?v=0984345dde"></script><script src="pvdata.js?v=0230451e51"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -18,7 +18,7 @@ function next() {
 	busy = true;
 	seq++;
 	document.title = item.job.prefix + JSON.stringify({ q: item.job.req, s: seq, f: item.fin ? 1 : 0, d: item.data });
-	setTimeout(next, SPACING_MS);
+	setTimeout(next, item.job.gap);
 }
 
 // one job: its messages carry its own prefix and request id; once the next job starts, it stays silent
@@ -26,6 +26,8 @@ function Job(params) {
 	this.P = params;
 	this.prefix = params.get("p") || "";
 	this.req = Number(params.get("q"));
+	// (sp: the time between two titles this mod build wants)
+	this.gap = Math.max(50, Math.min(SPACING_MS, Number(params.get("sp")) || SPACING_MS));
 }
 
 Job.prototype.send = function (data, fin) {
@@ -48,6 +50,20 @@ Job.prototype.give = function (data, first) {
 	}
 	queue[first ? "unshift" : "push"]({ job: this, data: data, fin: 0 });
 	if (!busy) next();
+};
+
+// a message ahead of all that still wait, while the job goes on (false: its last one is out, or another job runs)
+Job.prototype.sendAhead = function (data) {
+	if (current !== this || !queue.some(function (x) { return x.job === this && x.fin; }, this)) return false;
+	queue.unshift({ job: this, data: data, fin: 0 });
+	return true;
+};
+
+// the items of matches (list: [match id, items, MVP place], the newest first) as "B" messages (DLRPV.packItems)
+Job.prototype.sendItems = function (list, fin) {
+	var self = this, parts = DLRPV.packItems(list, MAX_MESSAGE - 60);
+	if (!parts.length && fin) self.send({ k: "done" }, 1);
+	parts.forEach(function (d, i) { self.send(d, fin && i === parts.length - 1 ? 1 : 0); });
 };
 
 // splits {key: value} into messages of kind k that stay short enough for a page title; fin marks the last one
@@ -715,6 +731,9 @@ var jobs = {
 			if (wantSus && !sus && !DLRPV.susHolds(saved.sus, saved.susAt, all)) sus = susAsk(true);
 			else if (wantSus && !sus && saved.sus.h === 0) sus = susAsk();
 			else susGive();
+			// (his card is open: his profile may be next, the items of its first rows are looked up for it)
+			if (Number(job.P.get("sus")) === 2 && !DLRPage.sharedWay())
+				DLRPV.ahead(acc, DLRPV.matches(all, {}).slice(0, 20).map(function (m) { return m[M.id]; }).filter(Boolean));
 			var points = rankPoints(all);
 			storeHistory(acc, points);
 			give({ k: "h", d: points.length });
@@ -831,10 +850,20 @@ var jobs = {
 				// (the calendar's days go after it in messages of their own: with them in it, a long history made it
 				// longer than a page title carries, and the game never saw it)
 				job.send({ k: "sum", d: DLRPV.summary(h.d, saved && saved.g, f), stale: h.stale ? 1 : 0, total: sel.length, dcs: 1 }, 0);
+				// (c=1: the items kept of these matches before the rows, so that those are drawn with them; the ones not
+				// kept are asked for right away, and go out with this job if they come before it ends)
+				var short = P.get("c") === "1" && P.get("b") === "1", rowIds = sel.slice(from, from + n).map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean);
+				if (short) {
+					var kept = DLRPV.keptBuilds(acc, rowIds, true);
+					job.sendItems(DLRPV.itemList(acc, rowIds, kept), 0);
+					DLRPV.ahead(acc, rowIds.filter(function (id) { return !kept[id]; }), function (ids, out) {
+						DLRPV.packItems(DLRPV.itemList(acc, ids, out), MAX_MESSAGE - 60).reverse().forEach(function (d) { job.sendAhead(d); });
+					});
+				}
 				// (after the rows: those are what is waited for)
 				job.sendList("rows", sel.slice(from, from + n).map(function (m) { return DLRPV.row(m, st); }), 0, { from: from, total: sel.length });
 				// (b=1: the items kept of these matches right with them, nothing to ask or wait for)
-				if (P.get("b") === "1") {
+				if (P.get("b") === "1" && !short) {
 					var here = DLRPV.keptBuilds(acc, sel.slice(from, from + n).map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean), true);
 					job.sendMap("mv", DLRPV.mvps(acc, Object.keys(here)), 0);
 					job.sendMap("b", here, 0);
@@ -846,6 +875,15 @@ var jobs = {
 			// (k "mv" first: the matches the player was an MVP or key player of, id -> 1, 2 or 3)
 			// (the kept ones go out before the others are asked for)
 			var bad = null, sent = {};
+			if (P.get("c") === "1") {
+				return DLRPV.builds(acc, ids, function (e) { bad = e; }, function (known) {
+					sent = known;
+					job.sendItems(DLRPV.itemList(acc, ids, known), 0);
+				}).then(function (out) {
+					job.sendItems(DLRPV.itemList(acc, ids.filter(function (id) { return !sent[id]; }), out), bad ? 0 : 1);
+					if (bad) fail(bad);
+				}, fail);
+			}
 			DLRPV.builds(acc, ids, function (e) { bad = e; }, function (known) {
 				sent = known;
 				job.sendMap("mv", DLRPV.mvps(acc, Object.keys(known)), 0);
@@ -992,6 +1030,8 @@ var jobs = {
 	// then on: a screen catching up with what other screens looked up meanwhile. Accounts in accs are looked up fresh.
 	allbadges: function (job) {
 		var items = [], accs = accounts(job), since = Number(job.P.get("since")) || 0;
+		// (gm=1: the match counts the game showed, see keepOwn)
+		if (job.P.get("gm") === "1") ownParts().forEach(function (d) { job.send({ k: "own", d: d }, 0); });
 		// mod builds with settings (sz=2) get them along with the badges
 		if (Number(job.P.get("sz")) >= 2) job.send(cfgMessage(), 0);
 		storedKeys(BADGE_PREFIX).forEach(function (acc) {
@@ -1006,11 +1046,50 @@ var jobs = {
 	}
 };
 
+// How many matches a player has by the game's own count, which it tells only while it runs: every job can bring some
+// (own=<account>:<matches>:<wins, -1 not told>,...), kept here for the next time the game runs. The OWN_MAX newest.
+var OWN_KEY = "dlr_own", OWN_MAX = 200;
+function ownKept() {
+	try {
+		var m = JSON.parse(localStorage.getItem(OWN_KEY) || "null");
+		return m && typeof m === "object" ? m : {};
+	} catch (x) { return {}; }
+}
+function keepOwn(text) {
+	var m = null, now = Date.now();
+	String(text || "").split(",").slice(0, 60).forEach(function (x) {
+		var v = /^(\d{1,10}):(\d{1,6}):(-1|\d{1,6})$/.exec(x);
+		if (!v || !(Number(v[2]) > 0)) return;
+		m = m || ownKept();
+		m[v[1]] = [Number(v[2]), Number(v[3]), now];
+	});
+	if (!m) return;
+	var ids = Object.keys(m).sort(function (a, b) { return m[b][2] - m[a][2]; });
+	ids.slice(OWN_MAX).forEach(function (a) { delete m[a]; });
+	DLRPage.put(OWN_KEY, JSON.stringify(m), true);
+}
+function ownParts() {
+	var m = ownKept(), out = [], text = "";
+	Object.keys(m).sort(function (a, b) { return m[b][2] - m[a][2]; }).forEach(function (a) {
+		var x = a + ":" + m[a][0] + ":" + m[a][1];
+		if (text && text.length + x.length > MAX_MESSAGE - 60) {
+			out.push(text);
+			text = "";
+		}
+		text += (text ? "," : "") + x;
+	});
+	if (text) out.push(text);
+	return out;
+}
+// (nothing to do but to take what came along)
+jobs.own = function (job) { job.send({ k: "done" }, 1); };
+
 // a job comes in the part after "#" (also on the first load); older pages put it in the query string
 function start() {
 	var job = new Job(new URLSearchParams(location.hash.slice(1) || location.search.slice(1)));
 	if (current && current.req === job.req && current.prefix === job.prefix) return;
 	current = job;
+	keepOwn(job.P.get("own"));
 	// messages still waiting from the previous job are of no use any more
 	queue = queue.filter(function (item) { return item.job === job; });
 	(jobs[job.P.get("job")] || function () { job.send({ k: "e", e: "unknown job" }, 1); })(job);
