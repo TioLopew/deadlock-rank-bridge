@@ -871,7 +871,7 @@ var DLRPV = (function () {
 		// all matches: wins, and the K/D before the last ones
 		var g = 0, wins = 0, k0 = 0, d0 = 0, k1 = 0, d1 = 0;
 		(hist || []).forEach(function (m) {
-			if (!counted(m) || m[M.gmode] !== 1) return;
+			if (!counted(m)) return;
 			g++;
 			wins += m[M.win] ? 1 : 0;
 			if (typeof m[M.k] !== "number") return;
@@ -936,10 +936,12 @@ var DLRPV = (function () {
 		d.h = hist ? 1 : 0;
 		return d;
 	}
-	// whether a score taken at (ms) still holds: this formula's, and nothing played since
+	// whether a score taken at (ms) still holds: this formula's, and nothing played since (deadlock-api takes a while to
+	// have a match: within PLAYED_LAG_S of one the score is taken anew, but not more often than every SUS_AGAIN_MS)
+	var SUS_AGAIN_MS = 45 * MIN;
 	function susHolds(d, at, hist) {
-		var m = hist && hist[0], end = m ? m[M.t] + m[M.dur] : 0;
-		return !!d && d.v === SUS_V && at / 1000 > end + PLAYED_LAG_S && Date.now() - at < PLAYED_MS;
+		var m = hist && hist[0], end = m ? m[M.t] + m[M.dur] : 0, age = Date.now() - at;
+		return !!d && d.v === SUS_V && age < PLAYED_MS && (at / 1000 > end + PLAYED_LAG_S || age < SUS_AGAIN_MS);
 	}
 
 	// ---------- teammates / opponents ----------
