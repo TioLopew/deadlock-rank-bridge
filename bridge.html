@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=f0df234269"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=395f168782"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=735a6bcf4c"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=5e0cdbb226"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -33,6 +33,20 @@ Job.prototype.send = function (data, fin) {
 	this.said = true;
 	if (current !== this) return;
 	queue.push({ job: this, data: data, fin: fin });
+	if (!busy) next();
+};
+
+// a message that takes the place of one of its kind still waiting to go out; first: it goes before all that wait
+// (a queue of ten takes 2.5 s)
+Job.prototype.give = function (data, first) {
+	this.said = true;
+	if (current !== this) return;
+	for (var i = 0; i < queue.length; i++) {
+		if (queue[i].job !== this || queue[i].fin || queue[i].data.k !== data.k) continue;
+		if (!first) return void (queue[i].data = data);
+		queue.splice(i--, 1);
+	}
+	queue[first ? "unshift" : "push"]({ job: this, data: data, fin: 0 });
 	if (!busy) next();
 };
 
@@ -554,7 +568,7 @@ var jobs = {
 			var text = JSON.stringify(msg);
 			if (sent[msg.k] === text) return;
 			sent[msg.k] = text;
-			job.send(msg, 0);
+			job.give(msg, msg.k === "sus");
 		}
 		var oldHistory = storedHistory(acc);
 		if (saved.t) give({ k: "t", d: saved.t, full: saved.full });
@@ -563,9 +577,10 @@ var jobs = {
 		if (saved.pk) give({ k: "pk", d: saved.pk });
 		if (saved.hs) give({ k: "hs", d: saved.hs });
 		if (saved.f) give({ k: "f", d: saved.f });
-		// how unusual his shooting is (sus=1: for a card or ahead of time, 2: his profile is open). What is kept goes out
-		// at once; it is asked anew only when he has played since. Through a mirror only for an open profile.
+		// how unusual his shooting is (sus=1: ahead of time, 2: his card or profile is open). What is kept goes out at
+		// once; it is asked anew only when he has played since. Ahead of time not through a mirror (its limit is shared).
 		var wantSus = Number(job.P.get("sus")) || 0, susList = null, susHist = null;
+		if (saved.sus && wantSus) give({ k: "sus", d: saved.sus });
 		if (wantSus === 1 && DLRPage.sharedWay()) wantSus = 0;
 		function susGive() {
 			if (!susList) return;
@@ -575,10 +590,9 @@ var jobs = {
 			store(acc, saved);
 			give({ k: "sus", d: d });
 		}
-		function susAsk() {
-			return DLRPV.susRows(acc).then(function (rows) { susList = rows; susGive(); }, function () { });
+		function susAsk(fresh) {
+			return DLRPV.susRows(acc, fresh).then(function (rows) { susList = rows; susGive(); }, function () { });
 		}
-		if (saved.sus && wantSus) give({ k: "sus", d: saved.sus });
 		// (not kept: asked right away, beside all else)
 		var sus = wantSus && !(saved.sus && saved.susAt) ? susAsk() : null;
 		if (oldHistory) give({ k: "h", d: oldHistory.p.length });
@@ -662,7 +676,8 @@ var jobs = {
 			give({ k: "t", d: t, full: 1 });
 			give({ k: "hs", d: byHero });
 			susHist = all;
-			if (wantSus && !sus && !DLRPV.susHolds(saved.sus, saved.susAt, all)) sus = susAsk();
+			if (wantSus && !sus && !DLRPV.susHolds(saved.sus, saved.susAt, all)) sus = susAsk(true);
+			else if (wantSus && !sus && saved.sus.h === 0) sus = susAsk();
 			else susGive();
 			var points = rankPoints(all);
 			storeHistory(acc, points);
@@ -678,6 +693,38 @@ var jobs = {
 		// the leaderboard place, for the profile page only (lb=1): one leaderboard is ~0.5 MB
 		var board = job.P.get("lb") === "1" ? progress.then(function () { return leaderboardPlace(acc, saved.g); }).then(function (d) { give({ k: "lb", d: d }); }, function () { }) : null;
 		Promise.all([stats, history, progress, board]).then(function () { return sus; }).then(function () { job.send({ k: "done" }, 1); });
+	},
+
+	// The cheat suspicion of a match's players (accs), all at once and before anything else about them: the kept ones at
+	// once, the others SUSS_AT_ONCE at a time as they come. (Not through a mirror: its limit is shared.) Told without
+	// their histories; the profile job tells it again with them.
+	suss: function (job) {
+		var missing = [], left = 0, SUSS_AT_ONCE = 4;
+		job.send({ k: "hi" }, 0);
+		var kept = {};
+		accounts(job).slice(0, 12).forEach(function (acc) {
+			var e = stored(acc);
+			if (e && e.sus && DLRPV.susHolds(e.sus, e.susAt, null)) kept[acc] = e.sus;
+			else missing.push(acc);
+		});
+		if (DLRPage.sharedWay()) missing = [];
+		job.sendMap("suss", kept, missing.length ? 0 : 1);
+		left = missing.length;
+		function more() {
+			if (current !== job || !missing.length) return;
+			var acc = missing.shift();
+			DLRPV.susRows(acc).then(function (rows) {
+				var e = stored(acc) || { t: null, full: 0, p: null, g: null }, b = storedBadge(acc), out = {};
+				out[acc] = e.sus = DLRPV.suspect(rows, null, (e.g && e.g[0]) || b);
+				e.susAt = Date.now();
+				store(acc, e);
+				job.send({ k: "suss", d: out }, 0);
+			}).catch(function () { }).then(function () {
+				if (!--left) return job.send({ k: "done" }, 1);
+				more();
+			});
+		}
+		for (var i = 0; i < SUSS_AT_ONCE; i++) more();
 	},
 
 	// a match the game's post-game table showed (id, a: { account: [k, d, a, souls, [item ids], MVP place] }): kept for the profile
