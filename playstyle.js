@@ -57,7 +57,7 @@ function player(acc) {
 			if (hasData(r[0])) return { m: r[0], c: r[1], all: 0 };
 			// deadlock-api's analytics only keep recent matches; a player away for a while still has his per-hero
 			// stats of all time (no healing or early game in them: those axes stay empty)
-			return DLRPage.get("/v1/players/hero-stats?account_ids=" + acc).then(function (heroes) {
+			return DLRPage.get("/v1/players/hero-stats?account_ids=" + acc, "hero").then(function (heroes) {
 				return { m: heroAverages(heroes || []), c: [], all: 1 };
 			});
 		});
