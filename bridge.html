@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=3f9a104a37"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=419766fc35"></script><script>
+<!doctype html><meta charset="utf-8"><title>Deadlock rank mod bridge</title><script src="shared.js?v=f0df234269"></script><script src="playstyle.js?v=c2fc35bd7c"></script><script src="pvdata.js?v=395f168782"></script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
 // http(s) pages, so it is hosted on GitHub Pages):
 //   bridge.html#job=<profile|players|ranks|allbadges|party>&p=<title prefix>&q=<request id>&acc=<account>|accs=<accounts>|f=..&e=..
@@ -478,7 +478,7 @@ function freshRanks(job, accs, known) {
 // What the cards show of a kept player, small: { t, full, p, g, pk, f } (without the games per hero)
 function cardOf(e) {
 	var out = {};
-	["t", "full", "p", "g", "pk", "f"].forEach(function (k) { if (e[k]) out[k] = e[k]; });
+	["t", "full", "p", "g", "pk", "f", "sus"].forEach(function (k) { if (e[k]) out[k] = e[k]; });
 	return out;
 }
 
@@ -563,6 +563,24 @@ var jobs = {
 		if (saved.pk) give({ k: "pk", d: saved.pk });
 		if (saved.hs) give({ k: "hs", d: saved.hs });
 		if (saved.f) give({ k: "f", d: saved.f });
+		// how unusual his shooting is (sus=1: for a card or ahead of time, 2: his profile is open). What is kept goes out
+		// at once; it is asked anew only when he has played since. Through a mirror only for an open profile.
+		var wantSus = Number(job.P.get("sus")) || 0, susList = null, susHist = null;
+		if (wantSus === 1 && DLRPage.sharedWay()) wantSus = 0;
+		function susGive() {
+			if (!susList) return;
+			var d = DLRPV.suspect(susList, susHist, saved.g && saved.g[0]);
+			saved.sus = d;
+			saved.susAt = Date.now();
+			store(acc, saved);
+			give({ k: "sus", d: d });
+		}
+		function susAsk() {
+			return DLRPV.susRows(acc).then(function (rows) { susList = rows; susGive(); }, function () { });
+		}
+		if (saved.sus && wantSus) give({ k: "sus", d: saved.sus });
+		// (not kept: asked right away, beside all else)
+		var sus = wantSus && !(saved.sus && saved.susAt) ? susAsk() : null;
 		if (oldHistory) give({ k: "h", d: oldHistory.p.length });
 		if (!saved.t && !saved.p && !saved.g) job.send({ k: "hi" }, 0);
 		// rank progress: badge and rank points after the latest ranked match
@@ -643,6 +661,9 @@ var jobs = {
 			store(acc, saved);
 			give({ k: "t", d: t, full: 1 });
 			give({ k: "hs", d: byHero });
+			susHist = all;
+			if (wantSus && !sus && !DLRPV.susHolds(saved.sus, saved.susAt, all)) sus = susAsk();
+			else susGive();
 			var points = rankPoints(all);
 			storeHistory(acc, points);
 			give({ k: "h", d: points.length });
@@ -656,7 +677,7 @@ var jobs = {
 		}, function () { });
 		// the leaderboard place, for the profile page only (lb=1): one leaderboard is ~0.5 MB
 		var board = job.P.get("lb") === "1" ? progress.then(function () { return leaderboardPlace(acc, saved.g); }).then(function (d) { give({ k: "lb", d: d }); }, function () { }) : null;
-		Promise.all([stats, history, progress, board]).then(function () { job.send({ k: "done" }, 1); });
+		Promise.all([stats, history, progress, board]).then(function () { return sus; }).then(function () { job.send({ k: "done" }, 1); });
 	},
 
 	// a match the game's post-game table showed (id, a: { account: [k, d, a, souls, [item ids], MVP place] }): kept for the profile
@@ -798,7 +819,10 @@ var jobs = {
 		} else if (part === "stats") {
 			both(function (old) { return DLRPV.stats(acc, Number(P.get("hero")) || 0, old); }, function (r, fin) { job.send({ k: "stats", d: r }, fin); });
 		} else if (part === "sus") {
-			both(function (old) { return DLRPV.suspect(acc, old); }, function (r, fin) { job.send({ k: "sus", d: r }, fin); });
+			// (the build of 2026-12-21 asked for it here; later ones get it with the profile job)
+			Promise.all([DLRPV.susRows(acc), DLRPV.history(acc, true, 10 * 60 * 1000).catch(function () { return { d: [] }; })]).then(function (r) {
+				job.send({ k: "sus", d: DLRPV.suspect(r[0], r[1].d, 0) }, 1);
+			}, fail);
 		} else {
 			fail("part");
 		}
