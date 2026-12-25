@@ -61,6 +61,19 @@ var DLRPage = (function () {
 		});
 	}
 
+	// What everyone's numbers are like (deadlock-api takes 4 to 40 s to work them out, and they hardly move from one day
+	// to the next): never waited for. The kept copy, whatever its age, else the one built in here (base) at once; past
+	// ttl a new one is fetched for the next time, one request at a time, after a failure not before AGAIN_MS.
+	var AGAIN_MS = 5 * 60 * 1000, coming = {};
+	function soon(key, ttl, load, base) {
+		var c = read(key);
+		if (!(c && Date.now() - c.at < ttl) && !(coming[key] > Date.now())) {
+			coming[key] = Date.now() + AGAIN_MS;
+			try { load().then(function (d) { write(key, { d: d }); delete coming[key]; }, function () { }); } catch (e) { }
+		}
+		return Promise.resolve(c ? c.d : base);
+	}
+
 	// whether a per-hero accuracy is one: 0 is a hero whose shots the game does not count (Graves), not a player who
 	// always misses
 	function shoots(accuracy) {
@@ -114,6 +127,16 @@ var DLRPage = (function () {
 	// that way is cut; a slow but moving download goes on (a big match history takes long on a slow line)
 	var FIRST_MS = 3500, HEAD_MS = 35000, IDLE_MS = 10000, MAX_MS = 120000;
 	var PROXY_FAIL = [502, 503, 504];
+	// One slow answer says nothing about the way (deadlock-api itself takes long over some): the way changes for a while
+	// only when SLOW_N requests were slow the straight way, and quicker another, within SLOW_IN_MS. Requests at once
+	// count as one time in a row (SLOW_ONE_MS).
+	var SLOW_N = 3, SLOW_IN_MS = 2 * 60 * 1000, SLOW_ONE_MS = 60 * 1000, slowAt = [];
+	function slowWay() {
+		var now = Date.now();
+		slowAt = slowAt.filter(function (t) { return now - t < SLOW_IN_MS; });
+		slowAt.push(now);
+		return slowAt.length >= SLOW_N;
+	}
 
 	// how long the kept way { w, t, c: 1 the straight way was cut, n: times in a row it was only slow } holds
 	function viaMs(v) {
@@ -130,6 +153,7 @@ var DLRPage = (function () {
 		try {
 			if (w && w !== WAYS[0]) {
 				var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
+				if (!cut && v && v.w === w && Date.now() - v.t < SLOW_ONE_MS) return;
 				var again = v && v.n && Date.now() - v.t < viaMs(v) + SLOW_AGAIN_MS;
 				localStorage.setItem(VIA_KEY, JSON.stringify(cut ? { w: w, t: Date.now(), c: 1 } : { w: w, t: Date.now(), n: again ? v.n + 1 : 1 }));
 			}
@@ -210,7 +234,8 @@ var DLRPage = (function () {
 
 	// deadlock-api: the kept way first, then each way in order. A way that fails (or answers as a cut proxy) hands on
 	// to the next; a way that is slow to answer gets the next one asked alongside it, the first whole answer wins.
-	function apiFetch(path, fresh) {
+	// heavy: a request deadlock-api is slow over by itself: how long it took never changes the way.
+	function apiFetch(path, fresh, heavy) {
 		var kept = viaWay(), order = kept ? [kept].concat(WAYS.filter(function (w) { return w !== kept; })) : WAYS.slice();
 		return new Promise(function (resolve, reject) {
 			var next = 0, running = [], over = false, cut = false, lastErr = null, lastAnswer = null;
@@ -234,12 +259,13 @@ var DLRPage = (function () {
 					if (over) return;
 					if (PROXY_FAIL.indexOf(x.status) >= 0 && (running.length || next < order.length)) {
 						lastAnswer = x;
-						cut = cut || way === WAYS[0];
+						// (deadlock-api's own 5xx came the whole way: it is busy, the way is not cut)
+						cut = cut || (way === WAYS[0] && way !== API);
 						return failed();
 					}
 					finish();
 					// (the kept way is written only when the way changes: its time is when the switch happened)
-					if (way !== (kept || WAYS[0])) keepWay(way, cut);
+					if (way !== (kept || WAYS[0]) && (way === WAYS[0] || cut || (!heavy && slowWay()))) keepWay(way, cut);
 					resolve(x);
 				}, function (e) {
 					running = running.filter(function (r) { return r !== f; });
@@ -270,10 +296,10 @@ var DLRPage = (function () {
 		return !!(SELF || viaWay());
 	}
 
-	function get(path, family, fresh) {
+	function get(path, family, fresh, heavy) {
 		var left = family ? cooldownLeft(family) : 0;
 		if (left > 0) return Promise.reject("cooldown " + Math.ceil(left / 1000) + "s");
-		return apiFetch(path, fresh).then(function (r) {
+		return apiFetch(path, fresh, heavy).then(function (r) {
 			if (r.status === 429 && family) {
 				var s = 0;
 				try { s = Number(r.headers.get("retry-after")); } catch (e) { s = 0; }
@@ -474,7 +500,7 @@ var DLRPage = (function () {
 	}
 
 	var self_ = {
-		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, soon: soon, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
