@@ -33,11 +33,18 @@ function slimCurve(list) {
 	return keep;
 }
 
+// (everyone's numbers of 23.12.2026, for the first look: DLRPage.soon)
+var COMM_BASE = {"player_damage_per_min":{"avg":884.44,"std":378.62,"percentile1":196,"percentile5":344,"percentile10":440,"percentile25":616,"percentile50":840,"percentile75":1096,"percentile90":1376,"percentile95":1568,"percentile99":1984},"net_worth_per_min":{"avg":1123.0,"std":206.99,"percentile1":672,"percentile5":812,"percentile10":876,"percentile25":980,"percentile50":1104,"percentile75":1240,"percentile90":1384,"percentile95":1480,"percentile99":1680},"player_damage_taken_per_min":{"avg":884.44,"std":317.63,"percentile1":255,"percentile5":408,"percentile10":498,"percentile25":660,"percentile50":856,"percentile75":1080,"percentile90":1296,"percentile95":1440,"percentile99":1736},"player_healing_per_min":{"avg":283.26,"std":269.25,"percentile1":0,"percentile5":12.5,"percentile10":40.25,"percentile25":109.5,"percentile50":216,"percentile75":366,"percentile90":584,"percentile95":792,"percentile99":1344},"boss_damage_per_min":{"avg":163.11,"std":155.13,"percentile1":0,"percentile5":7.4062,"percentile10":20.75,"percentile25":53.25,"percentile50":116.5,"percentile75":225,"percentile90":366,"percentile95":472,"percentile99":712}};
+var CURVE_BASE = [{"game_time":540,"net_worth_avg":6045.7,"net_worth_std":989.7,"kills_avg":1.2825,"kills_std":1.4335,"assists_avg":1.2805,"assists_std":1.3816},{"game_time":720,"net_worth_avg":8937.5,"net_worth_std":1453.6,"kills_avg":1.8677,"kills_std":1.8453,"assists_avg":2.0169,"assists_std":1.7857}];
+function whole(ok) {
+	return function (d) { return ok(d) ? d : Promise.reject("no numbers"); };
+}
+
 function community() {
 	var t = "&min_unix_timestamp=" + since();
 	return Promise.all([
-		DLRPage.cached("dlr_ps_comm", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-stats/metrics?" + MODES.slice(1) + t, "analytics").then(slimMetrics); }),
-		DLRPage.cached("dlr_ps_curve", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-performance-curve?resolution=0" + MODES + t, "analytics").then(slimCurve); })
+		DLRPage.soon("dlr_ps_comm", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-stats/metrics?" + MODES.slice(1) + t, "analytics", false, true).then(slimMetrics).then(whole(hasData)); }, COMM_BASE),
+		DLRPage.soon("dlr_ps_curve", COMMUNITY_MS, function () { return DLRPage.get("/v1/analytics/player-performance-curve?resolution=0" + MODES + t, "analytics", false, true).then(slimCurve).then(whole(at10)); }, CURVE_BASE)
 	]);
 }
 
@@ -129,7 +136,7 @@ var DLRStyle = {
 	load: function (acc, old) {
 		if (old) {
 			var k = ["dlr_ps_" + acc, "dlr_ps_comm", "dlr_ps_curve"].map(function (x) { return (DLRPage.read(x, 14 * DAY * 1000) || {}).d; });
-			return k[0] && k[1] && k[2] ? Promise.resolve({ sc: scores(k[0], [k[1], k[2]]), all: k[0].all || 0 }) : Promise.reject("none kept");
+			return k[0] ? Promise.resolve({ sc: scores(k[0], [k[1] || COMM_BASE, k[2] || CURVE_BASE]), all: k[0].all || 0 }) : Promise.reject("none kept");
 		}
 		return Promise.all([player(acc), community()]).then(function (r) { return { sc: scores(r[0], r[1]), all: r[0].all || 0 }; });
 	}
