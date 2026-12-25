@@ -288,39 +288,62 @@ var DLRPV = (function () {
 		all.sort(function (a, b) { return b[1] - a[1]; });
 		all.slice(Math.max(0, keep - 1)).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
 	}
-	// the history with the game's matches deadlock-api lacks (the same match: the same id, or the same hero started
-	// within two minutes)
+	// souls: the game's number, but the exact one where the game's is only it rounded (34k, 35.2k)
+	function soulsOf(told, exact) {
+		var step = told % 1000 === 0 ? 1000 : told % 100 === 0 ? 100 : 1;
+		return !told || (exact && Math.abs(told - exact) < step) ? exact : told;
+	}
+	// The history as the game itself tells it: whatever the game showed of a match (its lists: result, length, souls,
+	// low priority; its post-game table: kills / deaths / assists, souls) goes before deadlock-api's word, which has the
+	// rest (last hits, rank points, the matches the game did not show); and the game's matches deadlock-api lacks are
+	// added. The same match: the same id, or the same hero started within two minutes. (Not the mode: a word of the
+	// game's the mod does not know reads as unranked, see nativeMode.)
 	function withNatives(acc, list) {
-		var nat = natives(acc);
-		if (!nat.length) return list;
+		var nat = natives(acc), kept = caps(), told = {}, any = false;
+		for (var k in kept) if (Object.prototype.hasOwnProperty.call(kept, k) && fromGame(kept[k], acc)) any = told[k] = kept[k].a[acc];
+		if (!nat.length && !any) return list;
 		// (start times by hero: the history's and the ones added, so one match the game showed twice is added once)
-		var ids = {}, starts = {}, add = [], byId = {}, kept = caps();
+		var ids = {}, starts = {}, add = [], at = {}, src = list;
+		list = list.slice();
+		// (the kept history's own rows stay as they are)
+		function edit(i) {
+			if (list[i] === src[i]) list[i] = src[i].slice();
+			return list[i];
+		}
 		function near(hero, t) {
 			var s = starts[hero] || [];
-			for (var i = 0; i < s.length; i++) if (Math.abs(s[i] - t) <= 120) return true;
-			return false;
+			for (var i = 0; i < s.length; i++) if (Math.abs(s[i][0] - t) <= 120) return s[i];
+			return null;
 		}
-		list.forEach(function (m) {
+		src.forEach(function (m, i) {
 			ids[m[M.id]] = 1;
-			byId[m[M.id]] = m;
-			(starts[m[M.hero]] || (starts[m[M.hero]] = [])).push(m[M.t]);
+			at[m[M.id]] = i;
+			(starts[m[M.hero]] || (starts[m[M.hero]] = [])).push([m[M.t], i]);
+			var c = told[m[M.id]];
+			if (!c) return;
+			m = edit(i);
+			m[M.k] = c[0]; m[M.d] = c[1]; m[M.a] = c[2];
+			m[M.nw] = soulsOf(c[3], m[M.nw]);
 		});
 		nat.forEach(function (n) {
 			var lp = n[4] === NAT_LOWPRI ? 1 : 0;
-			// (deadlock-api has it: the game's word that it was a low priority match is kept on its row)
-			if (n[0] && ids[n[0]]) {
-				if (lp && byId[n[0]]) byId[n[0]][M.lp] = 1;
+			var same = near(n[1], n[2]), i = n[0] && ids[n[0]] ? at[n[0]] : same ? same[1] : undefined;
+			if (i !== undefined) {
+				var m = edit(i);
+				if (lp) m[M.lp] = 1;
+				m[M.win] = n[6];
+				if (n[3]) m[M.dur] = n[3];
+				if (!told[m[M.id]]) m[M.nw] = soulsOf(n[7] < 1000 ? n[7] * 1000 : n[7], m[M.nw]);
 				return;
 			}
-			if (near(n[1], n[2])) return;
+			if (same || (n[0] && ids[n[0]])) return;
 			if (n[0]) ids[n[0]] = 1;
-			(starts[n[1]] || (starts[n[1]] = [])).push(n[2]);
+			(starts[n[1]] || (starts[n[1]] = [])).push([n[2], undefined]);
 			// (its post-game table was seen, or it was fetched by itself: its numbers are known after all)
 			var c = n[0] && kept[n[0]] && kept[n[0]].a ? kept[n[0]].a[acc] : null;
 			add.push([n[0] || -n[2], n[1], n[2], n[3], lp ? 1 : n[4], n[5], n[6], c ? c[0] : null, c ? c[1] : null, c ? c[2] : null,
 				(c && c[3]) || (n[7] < 1000 ? n[7] * 1000 : n[7]), 0, 0, null, 0, 0, 0, 0, c ? 2 : 1, lp]);
 		});
-		if (!add.length) return list;
 		return list.concat(add).sort(function (a, b) { return b[M.t] - a[M.t]; });
 	}
 
@@ -408,12 +431,12 @@ var DLRPV = (function () {
 	}
 
 	// the header and the tabs' summaries, from the whole history:
-	// n, w, k, d, a: normal games; l10: [wins, games, rank points] of the last 10; sm: smurf mark; hs: [hero, games] by
+	// n, w, k, d, a: normal games, kn: those of them with kills / deaths / assists known; l10: [wins, games, rank points] of the last 10; sm: smurf mark; hs: [hero, games] by
 	// games; ss: ranked seasons [season, games, wins, best badge, last badge] newest first; f: [games, wins, souls,
-	// duration] of the filtered matches
+	// duration, k, d, a, matches with those known] of the filtered matches
 	function summary(list, g, f) {
-		var mh = list.filter(counted), s = { n: 0, w: 0, k: 0, d: 0, a: 0 };
-		mh.forEach(function (m) { s.n++; s.w += m[M.win]; s.k += m[M.k]; s.d += m[M.d]; s.a += m[M.a]; });
+		var mh = list.filter(counted), s = { n: 0, w: 0, k: 0, d: 0, a: 0, kn: 0 };
+		mh.forEach(function (m) { s.n++; s.kn += typeof m[M.k] === "number" ? 1 : 0; s.w += m[M.win]; s.k += m[M.k]; s.d += m[M.d]; s.a += m[M.a]; });
 		var last = mh.slice(0, 10), lw = 0, pts = 0;
 		last.forEach(function (m) { lw += m[M.win]; if (m[M.mode] === 4 && m[M.delta]) pts += m[M.delta]; });
 		s.l10 = [lw, last.length, pts];
@@ -430,8 +453,8 @@ var DLRPV = (function () {
 			if (m[M.badge] > 0 && m[M.t] > e[5]) { e[5] = m[M.t]; e[4] = m[M.badge]; }
 		});
 		s.ss = Object.keys(by).map(function (k) { return by[k].slice(0, 5); }).sort(function (a, b) { return b[0] - a[0]; });
-		var sel = matches(list, f), t = [0, 0, 0, 0, 0, 0, 0];
-		sel.forEach(function (m) { t[0]++; t[1] += m[M.win]; t[2] += m[M.nw]; t[3] += m[M.dur]; t[4] += m[M.k]; t[5] += m[M.d]; t[6] += m[M.a]; });
+		var sel = matches(list, f), t = [0, 0, 0, 0, 0, 0, 0, 0];
+		sel.forEach(function (m) { t[0]++; t[1] += m[M.win]; t[2] += m[M.nw]; t[3] += m[M.dur]; t[4] += m[M.k]; t[5] += m[M.d]; t[6] += m[M.a]; t[7] += typeof m[M.k] === "number" ? 1 : 0; });
 		s.f = t;
 		return s;
 	}
@@ -460,11 +483,11 @@ var DLRPV = (function () {
 	}
 	// the builds kept of these matches: { id: items }; sure: only those nothing is left to ask about
 	function keptBuilds(acc, ids, sure) {
-		var kept = buildStore(), mvp = mvpStore(), out = {};
+		var kept = buildStore(), mvp = mvpStore(), out = {}, all = caps();
 		ids.forEach(function (id) {
 			var k = acc + ":" + id;
 			// (a build kept before the mod knew of MVPs: the match once more, for that)
-			if (kept[k] && (!sure || mvp[k] !== undefined)) out[id] = kept[k];
+			if (kept[k] && (!sure || mvp[k] !== undefined)) out[id] = gameItems(all[id], acc, kept[k]);
 		});
 		return out;
 	}
@@ -563,6 +586,7 @@ var DLRPV = (function () {
 			// (fetched whole before, one by one: kept with the others, the bulk answer can lack it for good)
 			var all = caps();
 			want.forEach(function (id) {
+				if (out[id]) out[id] = gameItems(all[id], acc, out[id]);
 				var c = all[id] && all[id].f ? capOf(id, acc) : null;
 				if (c && c[4] && c[4].length && !add[acc + ":" + id]) add[acc + ":" + id] = [c[4], num(c[5])];
 			});
@@ -588,18 +612,19 @@ var DLRPV = (function () {
 		return (DLRPage.read(MVP_KEY, BUILDS_MS) || {}).m || {};
 	}
 	function mvps(acc, ids) {
-		var by = mvpStore(), out = {};
+		var by = mvpStore(), out = {}, all = caps();
 		ids.forEach(function (id) {
-			var c = capOf(id, acc), v = by[acc + ":" + id] || (c && c[5]) || 0;
+			var c = capOf(id, acc), v = (fromGame(all[id], acc) && c[5]) || by[acc + ":" + id] || (c && c[5]) || 0;
 			if (v) out[id] = v;
 		});
 		return out;
 	}
 
 	// ---------- matches the client showed, matches fetched one by one ----------
-	// { <match id>: { t: kept at, a: { <account>: [kills, deaths, assists, souls, [item ids], MVP place] } } }, the CAPS_MAX newest:
-	// from the game's post-game table (bridge job "cap") and from single() below. A match deadlock-api's history or
-	// metadata lacks gets its numbers and items from here (withNatives, builds).
+	// { <match id>: { t: kept at, a: { <account>: [kills, deaths, assists, souls, [item ids], MVP place, 1: the items were
+	// seen up to the match's end] }, f: 1 (deadlock-api's full match is in it), c: { <account>: 1 } (then: whose numbers
+	// the game told) } }, the CAPS_MAX newest: from the game's post-game table (bridge job "cap") and from single() below.
+	// What the game told goes before deadlock-api's word (withNatives, builds).
 	var CAPS_KEY = "dlr_pv_caps", CAPS_MAX = 250;
 	function caps() {
 		try {
@@ -611,26 +636,53 @@ var DLRPV = (function () {
 		var m = caps()[id];
 		return m && m.a && Array.isArray(m.a[acc]) ? m.a[acc] : null;
 	}
+	// whether the player's numbers of a kept match are the game's own word
+	function fromGame(m, acc) {
+		return !!(m && m.a && Array.isArray(m.a[acc]) && (m.f ? m.c && m.c[acc] : true));
+	}
+	// The items the game showed, once they were seen up to the match's end; deadlock-api's where it only has more of them
+	// (the mod knows an item in the shop by its name: a new one it does not know is missing) or the game's are not final
+	function pickItems(game, end, api) {
+		if (!api || !api.length) return game || [];
+		if (!game || !game.length || !end) return api;
+		return game.every(function (x) { return api.indexOf(x) >= 0; }) ? api : game;
+	}
+	function gameItems(m, acc, api) {
+		if (!fromGame(m, acc)) return api;
+		// (api can have the hero's abilities in it: those stay)
+		return pickItems(m.a[acc][4], m.a[acc][6], api);
+	}
 	function num(x) { return Math.max(0, Math.round(Number(x) || 0)); }
-	// full: from deadlock-api's metadata, everyone's items in it (a post-game table never takes its place)
+	// full: from deadlock-api's metadata, everyone's items in it (the game's own numbers stay before it)
 	function keepCap(id, players, full) {
 		if (!/^\d{6,12}$/.test(String(id)) || !players || typeof players !== "object") return 0;
-		var all = caps(), old = all[id] ? all[id].a : {}, a = {}, n = 0;
-		if (all[id] && all[id].f && !full) return Object.keys(old).length;
+		var all = caps(), was = all[id], old = was ? was.a : {}, a = {}, c = {}, n = 0;
 		Object.keys(players).slice(0, 24).forEach(function (acc) {
 			var p = players[acc];
 			if (!/^\d+$/.test(acc) || !Array.isArray(p) || p.length < 4) return;
 			var items = (Array.isArray(p[4]) ? p[4] : []).map(num).filter(Boolean).slice(-BUILD_MAX);
+			var o = Array.isArray(old[acc]) ? old[acc] : null, mine = fromGame(was, acc), g = full ? (mine ? o : null) : p, s = full ? p : o;
+			var end = g && (full ? g[6] : num(p[6]) || (mine && !items.length && o[6])) ? 1 : 0;
 			// (a table read again without the items: the ones known stay)
-			if (!items.length && old[acc] && old[acc][4]) items = old[acc][4];
-			a[acc] = [num(p[0]), num(p[1]), num(p[2]), num(p[3]), items];
-			var place = num(p[5]) || (old[acc] && old[acc][5]) || 0;
-			if (place) a[acc].push(place);
+			if (full) items = pickItems(mine ? o[4] : [], end, items);
+			else if (!items.length) items = (o && o[4]) || [];
+			else if (o && !mine) items = pickItems(items, end, o[4]);
+			var x = g || s;
+			a[acc] = [num(x[0]), num(x[1]), num(x[2]), g && s ? soulsOf(num(g[3]), num(s[3])) : num(x[3]), items];
+			var place = (g && num(g[5])) || (s && num(s[5])) || 0;
+			if (place || end) a[acc].push(place);
+			if (end) a[acc].push(1);
+			if (g) c[acc] = 1;
 			n++;
 		});
 		if (!n) return 0;
+		// (the others of the match stay)
+		for (var x in old) if (Object.prototype.hasOwnProperty.call(old, x) && !a[x]) {
+			a[x] = old[x];
+			if (fromGame(was, x)) c[x] = 1;
+		}
 		all[id] = { t: Date.now(), a: a };
-		if (full) all[id].f = 1;
+		if (full || (was && was.f)) { all[id].f = 1; all[id].c = c; }
 		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; }), keep = CAPS_MAX;
 		ids.slice(keep).forEach(function (k) { delete all[k]; });
 		// (the storage full: fewer of them)
