@@ -149,6 +149,11 @@ var DLRPage = (function () {
 		} catch (e) { return ""; }
 	}
 
+	// (the kept way was taken because the straight one was cut, not only slow)
+	function viaCut() {
+		try { return !!JSON.parse(localStorage.getItem(VIA_KEY) || "null").c; } catch (e) { return false; }
+	}
+
 	function keepWay(w, cut) {
 		try {
 			if (w && w !== WAYS[0]) {
@@ -236,7 +241,7 @@ var DLRPage = (function () {
 	// to the next; a way that is slow to answer gets the next one asked alongside it, the first whole answer wins.
 	// heavy: a request deadlock-api is slow over by itself: how long it took never changes the way.
 	function apiFetch(path, fresh, heavy) {
-		var kept = viaWay(), order = kept ? [kept].concat(WAYS.filter(function (w) { return w !== kept; })) : WAYS.slice();
+		var kept = viaWay(), keptCut = !!kept && viaCut(), order = kept ? [kept].concat(WAYS.filter(function (w) { return w !== kept; })) : WAYS.slice();
 		return new Promise(function (resolve, reject) {
 			var next = 0, running = [], over = false, cut = false, lastErr = null, lastAnswer = null;
 			function finish() {
@@ -261,6 +266,12 @@ var DLRPage = (function () {
 						lastAnswer = x;
 						// (deadlock-api's own 5xx came the whole way: it is busy, the way is not cut)
 						cut = cut || (way === WAYS[0] && way !== API);
+						return failed();
+					}
+					// (a mirror's 429 is of the limit all its users share: the straight way, asked beside it or only slow a
+					// while ago, may still answer)
+					if (x.status === 429 && way !== API && (running.length || (kept && !keptCut && next < order.length))) {
+						lastAnswer = x;
 						return failed();
 					}
 					finish();
@@ -354,21 +365,27 @@ var DLRPage = (function () {
 	}
 
 	// brings deadlock-api's season list (at most once a day); resolves either way
+	var seasonsOnWay = null, seasonsFailed = 0, SEASONS_REST_MS = 5 * 60 * 1000;
 	function loadSeasons() {
 		try {
 			var e = JSON.parse(localStorage.getItem(SEASONS_KEY) || "null");
 			if (e && e.list && e.list.length && Date.now() - e.at < SEASONS_MS) { seasonList = e.list; return Promise.resolve(seasonList); }
 		} catch (x) { }
 		if (typeof fetch !== "function") return Promise.resolve(seasons());
-		return get("/v1/assets/ranked-seasons", "assets")
+		// (one look-up at a time; after one that failed a rest)
+		if (seasonsOnWay || Date.now() - seasonsFailed < SEASONS_REST_MS) return seasonsOnWay || Promise.resolve(seasons());
+		return seasonsOnWay = get("/v1/assets/ranked-seasons", "assets")
 			.then(function (list) {
-				var got = parseSeasons(list);
+				seasonsOnWay = null;
+				var got = [];
+				try { got = parseSeasons(list); } catch (x) { }
+				if (!got.length) seasonsFailed = Date.now();
 				if (got.length) {
 					seasonList = got;
 					try { localStorage.setItem(SEASONS_KEY, JSON.stringify({ at: Date.now(), list: got })); } catch (x) { }
 				}
 				return seasons();
-			}, function () { return seasons(); });
+			}, function () { seasonsOnWay = null; seasonsFailed = Date.now(); return seasons(); });
 	}
 
 	// the season a time (unix s) falls in: the latest one started by then (the first one for older times)
