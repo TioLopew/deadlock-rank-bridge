@@ -3,7 +3,7 @@
 // impact: souls and kills + assists at 10:00 against the community at 10:00. A player with no match in 30 days is
 // shown with all his matches against the same community (all: 1).
 var DAY = 86400, WINDOW_DAYS = 30, EARLY_S = 600;
-var COMMUNITY_MS = 6 * 3600 * 1000, PLAYER_MS = 30 * 60 * 1000;
+var COMMUNITY_MS = 6 * 3600 * 1000, PLAYER_MS = 30 * 60 * 1000, PART_MS = 60 * 1000;
 var MODES = "&match_mode=ranked,unranked";
 // clockwise from the top
 var AXES = ["player_damage_per_min", "net_worth_per_min", "player_damage_taken_per_min", "player_healing_per_min", null, "boss_damage_per_min"];
@@ -53,15 +53,17 @@ function hasData(m) {
 }
 
 function player(acc) {
+	// (part: his early game did not come; shown without that axis, asked again PART_MS later)
+	var part = 0, kept = DLRPage.read("dlr_ps_" + acc);
 	function window_(t) {
 		return Promise.all([
 			DLRPage.get("/v1/analytics/player-stats/metrics?account_ids=" + acc + MODES + t, "analytics").then(slimMetrics),
-			DLRPage.get("/v1/analytics/player-performance-curve?resolution=0&account_ids=" + acc + MODES + t, "analytics").then(slimCurve, function () { return []; })
+			DLRPage.get("/v1/analytics/player-performance-curve?resolution=0&account_ids=" + acc + MODES + t, "analytics").then(slimCurve, function () { part = 1; return []; })
 		]);
 	}
-	return DLRPage.cached("dlr_ps_" + acc, PLAYER_MS, function () {
+	return DLRPage.cached("dlr_ps_" + acc, kept && kept.d && kept.d.part ? PART_MS : PLAYER_MS, function () {
 		return window_("&min_unix_timestamp=" + since()).then(function (r) {
-			if (hasData(r[0])) return { m: r[0], c: r[1], all: 0 };
+			if (hasData(r[0])) return part ? { m: r[0], c: r[1], all: 0, part: 1 } : { m: r[0], c: r[1], all: 0 };
 			// deadlock-api's analytics only keep recent matches; a player away for a while still has his per-hero
 			// stats of all time (no healing or early game in them: those axes stay empty)
 			return DLRPage.get("/v1/players/hero-stats?account_ids=" + acc, "hero").then(function (heroes) {
