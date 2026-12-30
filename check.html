@@ -15,7 +15,7 @@ small { color: #9c907e; }
 </style>
 <main>
 <h1>Проверка связи мода рангов</h1>
-<p>Открой эту страницу без VPN и пришли скрин целиком, когда все строки станут зелёными или красными (до 30 секунд).</p>
+<p>Откройте эту страницу без VPN, подождите до 30 секунд, пока все строки не станут зелёными или красными, и пришлите снимок всей страницы.</p>
 <table id="t"></table>
 <div id="sum">Проверяю…</div>
 <p style="margin-top:14px"><small id="ua"></small></p>
@@ -25,11 +25,11 @@ small { color: #9c907e; }
 // page's host); a small answer and a big one each, since some providers cut connections after the first ~16 KB.
 var ACC = "385814004";
 var TESTS = [
-	["GitHub Pages: страница бриджа", "https://tiolopew.github.io/deadlock-rank-bridge/bridge.html"],
+	["GitHub Pages: страница мода", "https://tiolopew.github.io/deadlock-rank-bridge/bridge.html"],
 	["GitHub Pages: большой файл", "https://tiolopew.github.io/deadlock-rank-bridge/profile.js"],
-	["API напрямую: маленький ответ", "https://api.deadlock-api.com/v1/info"],
+	["API напрямую: короткий ответ", "https://api.deadlock-api.com/v1/info"],
 	["API напрямую: история матчей", "https://api.deadlock-api.com/v1/players/" + ACC + "/match-history"],
-	["Зеркало (Vercel): маленький ответ", "https://deadlock-rank-mirror.vercel.app/v1/info"],
+	["Зеркало (Vercel): короткий ответ", "https://deadlock-rank-mirror.vercel.app/v1/info"],
 	["Зеркало (Vercel): история матчей", "https://deadlock-rank-mirror.vercel.app/v1/players/" + ACC + "/match-history"]
 ];
 var t = document.getElementById("t"), results = [];
@@ -54,7 +54,7 @@ function run(test, i) {
 			results[i] = ok;
 		}, function (e) {
 			res.className = "r bad";
-			res.innerHTML = (e && e.name === "AbortError" ? "завис" : "ошибка") + "<br><small>" + ((performance.now() - t0) / 1000).toFixed(1) + " с</small>";
+			res.innerHTML = (e && e.name === "AbortError" ? "нет ответа" : "ошибка") + "<br><small>" + ((performance.now() - t0) / 1000).toFixed(1) + " с</small>";
 			results[i] = false;
 		})
 		.then(function () { clearTimeout(timer); });
@@ -62,9 +62,9 @@ function run(test, i) {
 Promise.all(TESTS.map(run)).then(function () {
 	var gh = results[0] && results[1], direct = results[3], mirror = results[5];
 	document.getElementById("sum").textContent =
-		!gh ? "GitHub Pages не открывается целиком: бриджу нужен другой хостинг." :
-		direct ? "Всё напрямую работает: проблема не в сети (пришли скрин всё равно)." :
-		mirror ? "Напрямую режется, зеркало работает: мод должен ходить через зеркало." :
-		"Режется и прямой API, и зеркало на Vercel: нужно зеркало на российском хостинге.";
+		!gh ? "GitHub Pages открывается не полностью: странице мода нужен другой хостинг." :
+		direct ? "Напрямую всё работает: проблема не в сети. Всё равно пришлите снимок страницы." :
+		mirror ? "Прямое соединение блокируется, зеркало работает: мод должен работать через зеркало." :
+		"Блокируются и прямое соединение, и зеркало на Vercel: нужно зеркало на российском хостинге.";
 });
 </script>
