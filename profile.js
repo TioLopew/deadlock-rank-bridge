@@ -23,50 +23,62 @@
 
 	var RU = LANG === "russian" || LANG === "ukrainian" || LANG === "bulgarian";
 	var TX = {
-		matches: ["Матчи", "Matches"], heroes: ["Герои", "Heroes"], mates: ["Тиммейты", "Teammates"], style: ["Стиль игры", "Playstyle"],
+		matches: ["Матчи", "Matches"], heroes: ["Герои", "Heroes"], mates: ["Союзники", "Teammates"], style: ["Стиль игры", "Playstyle"],
 		stats: ["Статистика", "Stats"], showcase: ["Витрина", "Showcase"],
 		n_matches: ["Матчей", "Matches"], wins: ["Побед", "Wins"], kda: ["KDA", "KDA"], acc: ["Точность", "Accuracy"], hs: ["В голову", "Headshots"],
-		last10: ["За 10 игр", "Last 10"], friend_id: ["ID друга", "Friend ID"], streak: ["Серия", "Streak"], top: ["Топ", "Top"], smurf: ["Смурф?", "Smurf?"],
-		season: ["Сезон", "Season"], final: ["итог", "final"], history: ["История матчей", "Match history"], all_history: ["Вся история", "All matches"],
+		last10: ["За 10 игр", "Last 10"], friend_id: ["Код дружбы", "Friend Code"], streak: ["Серия", "Streak"], top: ["Топ", "Top"], smurf: ["Смурф?", "Smurf?"],
+		season: ["Сезон", "Season"], final: ["завершён", "ended"], history: ["История матчей", "Match history"], all_history: ["Полная история", "All matches"],
 		all_heroes: ["Все герои", "All heroes"], all_modes: ["Все режимы", "All modes"], any_result: ["Любой результат", "Any result"],
-		win: ["Победа", "Victory"], loss: ["Поражение", "Defeat"], only_wins: ["Победы", "Wins"], only_losses: ["Поражения", "Defeats"],
+		win: ["Победа", "Victory"], loss: ["Поражение", "Defeat"], only_wins: ["Победы", "Wins"], only_losses: ["Поражения", "Losses"],
 		c_hero: ["Герой", "Hero"], c_result: ["Результат", "Result"], c_mode: ["Режим", "Mode"], c_time: ["Время", "Time"], c_kda: ["У / С / П", "K / D / A"],
 		c_souls: ["Души", "Souls"], c_items: ["Предметы", "Items"], c_points: ["Очки", "Points"],
-		streak_x: ["серия ×", "streak ×"], protect: ["защита", "protected"], calib: ["калибровка", "placement"],
-		foot: ["{w} побед · {l} поражений за {n} матчей", "{w} wins · {l} losses in {n} matches"], pts: ["очков", "points"],
-		click_match: ["клик по матчу — подробности", "click a match for details"],
-		find_hero: ["Найти героя", "Find a hero"], all: ["Все", "All"], from10: ["От 10 игр", "10+ games"], wr55: ["Винрейт 55%+", "55%+ win rate"],
-		sort: ["Сортировка", "Sort"], all_time: ["Всё время", "All time"], ranked: ["Рейтинг", "Ranked"], unranked: ["Обычный", "Unranked"],
+		streak_x: ["серия ×", "streak ×"], protect: ["защита", "protected"], calib: ["калибровка", "calibrating"],
+		foot: ["{w} побед · {l} поражений за {n} матчей", "{w} wins · {l} losses in {n} matches"], pts: ["{n} очков", "{n} points"], matches_n: ["{n} матчей", "{n} matches"],
+		click_match: ["нажмите на матч, чтобы открыть его", "click a match for details"],
+		find_hero: ["Найти героя", "Find a hero"], all: ["Все", "All"], from10: ["От 10 матчей", "10+ games"], wr55: ["От 55% побед", "55%+ win rate"],
+		sort: ["Сортировка", "Sort"], all_time: ["Всё время", "All time"], ranked: ["Ранговый", "Ranked"], unranked: ["Обычный", "Standard"],
 		h_games: ["Матчи", "Games"], h_wins: ["Победы", "Wins"], h_souls: ["Ср. души", "Avg souls"], h_dmg: ["Ср. урон", "Avg damage"],
 		h_time: ["Время в игре", "Time played"], h_last: ["Последний", "Last played"], hours: ["ч", "h"],
-		heroes_foot: ["{n} героев · прокрутка колесом · клик по герою — его матчи", "{n} heroes · scroll with the wheel · click a hero for its matches"],
-		with_him: ["С ним в команде", "Together"], vs_him: ["Против него", "Against"], find_player: ["Найти игрока", "Find a player"],
-		in_party: ["В пати", "In a party"], solo: ["Соло", "Solo"], best_pair: ["Лучшая связка", "Best duo"],
-		party_games: ["{n} игр с друзьями", "{n} games with friends"], solo_games: ["{n} игр в одиночку", "{n} games alone"],
-		pair_note: ["{n} игр вместе · {w}% побед", "{n} games together · {w}% wins"], player: ["Игрок", "Player"],
-		games_together: ["Игр вместе", "Games together"], games_against: ["Игр против", "Games against"], my_wins: ["Мои победы", "My wins"],
-		last_game: ["Последняя игра", "Last game"], profile: ["Профиль", "Profile"], friend: ["друг", "friend"], tier: ["Ур.", "Tier"], none: ["Пока пусто", "Nothing yet"],
-		axes: ["Урон,Фарм,Танк,Саппорт,Ранний,Пуш", "Damage,Farming,Tank,Support,Early,Push"],
-		axes_h: ["урон по героям за минуту|души за минуту|полученный урон за минуту|лечение за минуту|души и убийства к 10-й минуте|урон по зданиям и боссам",
-			"hero damage per minute|souls per minute|damage taken per minute|healing per minute|souls and kills by minute 10|damage to buildings and bosses"],
-		roles: ["Дамагер,Фармер,Танк,Саппорт,Ранний темп,Пушер", "Damage dealer,Farmer,Tank,Support,Early tempo,Pusher"],
-		by_axes: ["По осям", "By axis"], radar_note: ["Чем дальше от центра, тем сильнее. 50 — средний игрок.", "Further out is stronger. 50 is the average player."],
+		heroes_foot: ["{n} героев · прокрутка колесом · нажмите на героя, чтобы увидеть его матчи", "{n} heroes · scroll with the wheel · click a hero for its matches"],
+		with_him: ["Вместе", "Together"], vs_him: ["Против", "Against"], find_player: ["Найти игрока", "Find a player"],
+		in_party: ["В группе", "In a party"], solo: ["Соло", "Solo"], best_pair: ["Лучший напарник", "Best teammate"],
+		party_games: ["{n} матчей с друзьями", "{n} games with friends"], solo_games: ["{n} матчей в одиночку", "{n} games alone"],
+		pair_note: ["{n} матчей вместе · {w}% побед", "{n} games together · {w}% wins"], player: ["Игрок", "Player"],
+		games_together: ["Матчи вместе", "Games together"], games_against: ["Матчи против", "Games against"], my_wins: ["Победы", "Wins"],
+		last_game: ["Последний матч", "Last game"], profile: ["Профиль", "Profile"], friend: ["друг", "friend"], tier: ["Ур.", "Tier"], none: ["Пока пусто", "Nothing yet"],
+		axes: ["Урон,Фарм,Танк,Поддержка,Начало,Цели", "Damage,Farming,Tank,Support,Early,Push"],
+		axes_h: ["урон героям в минуту|души в минуту|полученный урон в минуту|лечение в минуту|души и убийства к 10-й минуте|урон ключевым целям в минуту",
+			"hero damage per minute|souls per minute|damage taken per minute|healing per minute|souls and kills by minute 10|objective damage per minute"],
+		roles: ["Урон,Фарм,Танк,Поддержка,Сильное начало,Ключевые цели", "Damage dealer,Farmer,Tank,Support,Strong start,Objectives"],
+		by_axes: ["По показателям", "By axis"], radar_note: ["Чем дальше от центра, тем сильнее. 50 — средний игрок.", "Further out is stronger. 50 is the average player."],
 		radar_all: ["нет матчей за 30 дней — показано за всё время", "no matches in 30 days: all time shown"],
-		totals: ["Всего за всё время", "All-time totals"], kills: ["Убийств", "Kills"], assists: ["Помощи", "Assists"], obj_dmg: ["Урон по целям", "Objective damage"],
-		hero_dmg: ["Урон по героям", "Hero damage"], heal: ["Лечение", "Healing"], souls_total: ["Душ собрано", "Souls"], played: ["Сыграно", "Played"],
-		last_hits: ["Добиваний", "Last hits"], denies: ["Отказов", "Denies"], deaths: ["Смертей", "Deaths"],
+		totals: ["Всего за всё время", "All-time totals"], kills: ["Убийства", "Kills"], assists: ["Помощь", "Assists"], obj_dmg: ["Урон ключ. целям", "Objective damage"],
+		hero_dmg: ["Урон героям", "Hero damage"], heal: ["Лечение", "Healing"], souls_total: ["Собрано душ", "Souls collected"], played: ["Сыграно", "Played"],
+		last_hits: ["Добивания", "Last hits"], denies: ["Укр. шаров", "Denies"], deaths: ["Смерти", "Deaths"],
 		better: ["лучше {p}% игроков", "better than {p}% of players"], worse: ["хуже {p}% игроков", "worse than {p}% of players"],
-		ranked_seasons: ["Рейтинговые сезоны", "Ranked seasons"], now: ["идёт", "live"], peak: ["пик", "peak"], games_n: ["{n} игр", "{n} games"],
-		wr_n: ["{p}% побед", "{p}% wins"], no_ranked: ["Нет рейтинговых матчей", "No ranked matches"], all_matches_title: ["Вся история матчей", "All matches"],
-		avg_time: ["Ср. время", "Avg time"], avg_souls: ["Ср. души", "Avg souls"], loading: ["Загрузка…", "Loading…"], failed: ["Не удалось загрузить", "Could not load"],
+		ranked_seasons: ["Ранговые сезоны", "Ranked seasons"], now: ["идёт", "in progress"], peak: ["пик", "peak"], games_n: ["{n} матчей", "{n} games"],
+		wr_n: ["{p}% побед", "{p}% wins"], no_ranked: ["Нет ранговых матчей", "No ranked matches"], all_matches_title: ["Полная история матчей", "All matches"],
+		avg_time: ["Ср. время", "Avg time"], avg_souls: ["Душ за матч", "Avg souls"], loading: ["Загрузка…", "Loading…"], failed: ["Не удалось загрузить", "Could not load"],
 		today: ["сегодня", "today"], yesterday: ["вчера", "yesterday"], days_ago: ["{n} дн. назад", "{n} days ago"], hours_ago: ["{n} ч назад", "{n} h ago"],
 		min_ago: ["{n} мин назад", "{n} min ago"], week_ago: ["{n} нед. назад", "{n} wk ago"], month_ago: ["{n} мес. назад", "{n} mo ago"],
 		steam: ["Профиль Steam", "Steam profile"], statlocker: ["Statlocker", "Statlocker"], copy: ["Скопировать", "Copy"], copied: ["Скопировано", "Copied"],
-		other: ["Другие", "Other"], lobby: ["Лобби", "Lobby"], bots: ["Боты", "Bots"], brawl: ["Уличная драка", "Street Brawl"], labs: ["Лаборатория", "Hero Labs"],
-		placement: ["Калибровка", "Placement"], abandoned: ["покинул", "left"], retry: ["Ещё раз", "Try again"]
+		other: ["Прочее", "Other"], lobby: ["Лобби", "Lobby"], bots: ["Боты", "Bots"], brawl: ["Уличная стычка", "Street Brawl"], labs: ["Лаборатория", "Hero Labs"],
+		placement: ["Калибровка", "Placement"], abandoned: ["покинут", "abandoned"], retry: ["Повторить", "Try again"]
 	};
+	// a word after a number, in the form of "5": put right for the number (1 матч, 2 матча, 5 матчей; 1 match)
+	var FORMS = { "побед": ["победа", "победы"], "поражений": ["поражение", "поражения"], "матчей": ["матч", "матча"], "героев": ["герой", "героя"],
+		"очков": ["очко", "очка"], games: ["game"], wins: ["win"], losses: ["loss"], matches: ["match"], heroes: ["hero"], points: ["point"] };
+	function plural(n, word) {
+		var f = FORMS[word], m10 = n % 10, m100 = n % 100;
+		if (!f || n !== Math.floor(n)) return word;
+		if (!f[1]) return n === 1 ? f[0] : word;
+		return m10 === 1 && m100 !== 11 ? f[0] : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? f[1] : word;
+	}
 	function T(k, vars) {
 		var e = TX[k], s = e ? e[RU ? 0 : 1] : k;
+		if (vars) s = s.replace(/\{(\w+)\} ([a-zа-яё]+)/g, function (all, v, w) {
+			return "{" + v + "} " + plural(Number(String(vars[v]).replace(/[^\d.]/g, "")), w);
+		});
 		for (var v in vars || {}) if (Object.prototype.hasOwnProperty.call(vars, v)) s = s.split("{" + v + "}").join(vars[v]);
 		return s;
 	}
@@ -587,7 +599,7 @@
 			dropdown("mhero", heroOptions(), f.hero) + dropdown("mmode", MODE_OPTS(), f.mode) + dropdown("mres", RES_OPTS(), f.res) + "</div>" +
 			'<div class="table">' + matchHead() + '<div class="scroll" id="mscroll">' +
 			(list.length ? list.slice(0, CHUNK).map(matchRow).join("") : '<div class="empty">' + esc(T("none")) + "</div>") + "</div></div>" +
-			'<div class="foot"><span>' + esc(T("foot", { w: w, l: last.length - w, n: last.length })) + (sum ? " · " + (sum > 0 ? "+" : "−") + Math.abs(sum) + " " + esc(T("pts")) : "") +
+			'<div class="foot"><span>' + esc(T("foot", { w: w, l: last.length - w, n: last.length })) + (sum ? " · " + (sum > 0 ? "+" : "−") + esc(T("pts", { n: Math.abs(sum) })) : "") +
 			" · " + esc(T("click_match")) + '</span><span class="grow"></span><a class="link" data-act="all">' + esc(T("all_history")) + " →</a></div>";
 		bindMatchFilters(f, function () { showTab("matches"); });
 		var sc = $("mscroll"), shown = Math.min(CHUNK, list.length);
@@ -945,7 +957,7 @@
 		pager += '<button class="ctl pg" data-page="' + Math.min(pages - 1, p + 1) + '">›</button>';
 		$("hbody").innerHTML = '<div class="bar-top">' + dropdown("mhero", heroOptions(), f.hero) + dropdown("mmode", MODE_OPTS(), f.mode) + dropdown("mres", RES_OPTS(), f.res) +
 			dropdown("mseason", [[0, T("all_time")]].concat(seasonOptions(false).map(function (o) { return [o[0] === "cur" ? DLRPage.seasonAt(Date.now() / 1000).n : Number(o[0]), o[1]]; })), f.season || 0) +
-			'<span class="grow"></span><span class="dim cnt">' + fmtInt(list.length) + " " + esc(T("n_matches").toLowerCase()) + "</span>" + pager + "</div>" +
+			'<span class="grow"></span><span class="dim cnt">' + esc(T("matches_n", { n: fmtInt(list.length) })) + "</span>" + pager + "</div>" +
 			'<div class="table">' + matchHead() + '<div class="scroll" id="mscroll">' + (rows.length ? rows.map(matchRow).join("") : '<div class="empty">' + esc(T("none")) + "</div>") + "</div></div>";
 		$("hstrip").innerHTML = statCell(fmtInt(t.n), T("n_matches")) + statCell(pct(t.w, t.n) + "%", T("wins")) + statCell(kda(t.k, t.d, t.a), "KDA") +
 			statCell(t.n ? dur(t.dur / t.n) : "—", T("avg_time")) + statCell(t.n ? fmtK(t.nw / t.n) : "—", T("avg_souls"), "souls");
