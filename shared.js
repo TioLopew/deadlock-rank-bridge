@@ -142,22 +142,24 @@ var DLRPage = (function () {
 	function viaMs(v) {
 		return v.c ? VIA_MS : Math.min(VIA_MS, SLOW_MS * Math.pow(2, (v.n || 1) - 1));
 	}
+	function viaKept() {
+		try { return JSON.parse(localStorage.getItem(VIA_KEY) || "null"); } catch (e) { return null; }
+	}
 	function viaWay() {
-		try {
-			var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
-			return v && Date.now() - v.t < viaMs(v) && WAYS.indexOf(v.w) > 0 ? v.w : "";
-		} catch (e) { return ""; }
+		var v = viaKept();
+		return v && Date.now() - v.t < viaMs(v) && WAYS.indexOf(v.w) > 0 ? v.w : "";
 	}
 
 	// (the kept way was taken because the straight one was cut, not only slow)
 	function viaCut() {
-		try { return !!JSON.parse(localStorage.getItem(VIA_KEY) || "null").c; } catch (e) { return false; }
+		var v = viaKept();
+		return !!(v && v.c);
 	}
 
 	function keepWay(w, cut) {
 		try {
 			if (w && w !== WAYS[0]) {
-				var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
+				var v = viaKept();
 				if (!cut && v && v.w === w && Date.now() - v.t < SLOW_ONE_MS) return;
 				var again = v && v.n && Date.now() - v.t < viaMs(v) + SLOW_AGAIN_MS;
 				localStorage.setItem(VIA_KEY, JSON.stringify(cut ? { w: w, t: Date.now(), c: 1 } : { w: w, t: Date.now(), n: again ? v.n + 1 : 1 }));
@@ -169,7 +171,7 @@ var DLRPage = (function () {
 	// { status, headers, data } of an answer (data: its json when ok); rejects { net } when no whole answer came.
 	// onSlow(): no answer by FIRST_MS (it goes on waiting till HEAD_MS). The promise's abort() gives it up.
 	function fetchJson(url, fresh, onSlow) {
-		var abort = null;
+		var abort;
 		var p = new Promise(function (resolve, reject) {
 			var over = false, ctl = null, timer = null, slowTimer = null, started = Date.now();
 			try { ctl = typeof AbortController === "function" ? new AbortController() : null; } catch (e) { ctl = null; }
@@ -233,7 +235,7 @@ var DLRPage = (function () {
 				return pump();
 			}).catch(function (e) { fail(String(e && e.message || e)); });
 		});
-		p.abort = function () { if (abort) abort(); };
+		p.abort = abort;
 		return p;
 	}
 
@@ -252,10 +254,8 @@ var DLRPage = (function () {
 			// starts the next way; false when none is left
 			function launch() {
 				if (over || next >= order.length) return false;
-				var way = order[next++], slowSeen = false, f;
-				f = fetchJson(way + path, fresh, function () {
-					if (slowSeen) return;
-					slowSeen = f.slow = true;
+				var way = order[next++], f = fetchJson(way + path, fresh, function () {
+					f.slow = true;
 					launch();
 				});
 				running.push(f);
@@ -276,7 +276,8 @@ var DLRPage = (function () {
 					}
 					finish();
 					// (the kept way is written only when the way changes: its time is when the switch happened)
-					if (way !== (kept || WAYS[0]) && (way === WAYS[0] || cut || (!heavy && slowWay()))) keepWay(way, cut);
+					// (nor for one whose own way on is cut, though it was the last to say so)
+					if (way !== (kept || WAYS[0]) && PROXY_FAIL.indexOf(x.status) < 0 && (way === WAYS[0] || cut || (!heavy && slowWay()))) keepWay(way, cut);
 					resolve(x);
 				}, function (e) {
 					running = running.filter(function (r) { return r !== f; });
@@ -295,7 +296,7 @@ var DLRPage = (function () {
 				if (lastAnswer) resolve(lastAnswer);
 				else reject(lastErr || { net: "no way" });
 			}
-			if (!launch()) reject({ net: "no way" });
+			launch();
 		});
 	}
 
@@ -334,8 +335,7 @@ var DLRPage = (function () {
 	var ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 
 	// ranked seasons, oldest first: { n, name, start, end (unix s), xp: points per subrank step, lb: leaderboard id }.
-	// deadlock-api's list
-	// (/v1/assets/ranked-seasons, kept a day) replaces this built-in copy once loaded.
+	// deadlock-api's list (/v1/assets/ranked-seasons, kept a day) replaces this built-in copy once loaded.
 	var SEASONS_KEY = "dlr_seasons2", SEASONS_MS = 24 * 3600 * 1000;
 	var BUILT_IN = [
 		{ n: 1, name: "Beta Season 1", start: 1785430800, end: 1793908800, xp: [1000, 1000, 1000, 1000, 1000, 2000], lb: 1001 },
@@ -380,7 +380,7 @@ var DLRPage = (function () {
 				var got = [];
 				try { got = parseSeasons(list); } catch (x) { }
 				if (!got.length) seasonsFailed = Date.now();
-				if (got.length) {
+				else {
 					seasonList = got;
 					try { localStorage.setItem(SEASONS_KEY, JSON.stringify({ at: Date.now(), list: got })); } catch (x) { }
 				}
@@ -517,7 +517,7 @@ var DLRPage = (function () {
 	}
 
 	var self_ = {
-		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, soon: soon, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, soon: soon, percentile: percentile, shoots: shoots, get: get, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
