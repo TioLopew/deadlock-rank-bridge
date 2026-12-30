@@ -4,15 +4,15 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
 svg { display: block; }
 </style>
 <body>
-<script src="shared.js?v=754ccd2cc8"></script>
-<script src="pvdata.js?v=58969c8b13"></script>
+<script src="shared.js?v=a7dcafed6c"></script>
+<script src="pvdata.js?v=38cfd97a11"></script>
 <script>
 // Rank history chart of the profile page: rank-history.html#acc=<account>&p=<title prefix>&q=<request id>
 //   &n=<the 12 tier names, in the game's language>&pl=<"points" in the game's language>
 //   &s=<season number to show; without it the newest season the player has ranked matches in>
 //   &fin=<"end of season" in the game's language>
 //   &wide=1: the line up to the right edge, no "rank now" block on the right (the profile's showcase has its own)
-//   &col / &cw / &cl=<hex colours of the line, of wins, of losses>
+//   &col=<hex colour of the line>
 // One ranked season's history, one point per match; the line follows the rank points, not only the badges. The
 // title tells the game which seasons have matches (ss) and which one shows (s), for its season buttons.
 var token = 0, WIDE = null;
@@ -24,13 +24,8 @@ function load(acc) {
 	var kept = typeof DLRPV !== "undefined" && DLRPV.readKept ? DLRPV.readKept(acc).catch(function () { return null; }) : Promise.resolve(null);
 	return kept.then(function (k) {
 		if (k && k.d && k.d.length) {
-			var M = DLRPV.M, seen = {}, out = [];
-			k.d.forEach(function (m) {
-				if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
-				seen[m[M.id]] = 1;
-				out.push([m[M.t], m[M.badge], m[M.delta] || 0]);
-			});
-			if (out.length) return { points: out.sort(function (a, b) { return a[0] - b[0]; }), last: player && player.g };
+			var points = DLRPV.rankPoints(k.d);
+			if (points.length) return { points: points, last: player && player.g };
 		}
 		return loadOld(acc, h, player);
 	});
@@ -74,7 +69,7 @@ function date(t) {
 
 // points beyond this many are thinned out for the line (every one still counts for the range); the last one stays
 var MAX_LINE_POINTS = 400;
-var ACCENT = "#3fbf7f", MUTED = "#c4c9d0", WIN = "#61E761", LOSS = "#E05555";
+var ACCENT = "#3fbf7f", MUTED = "#c4c9d0";
 function hex(v, d) { return /^[0-9a-fA-F]{6}$/.test(v || "") ? "#" + v : d; }
 
 function draw(series, now, names, pointsWord, finWord) {
@@ -168,8 +163,6 @@ function start() {
 	var pointsWord = P.get("pl") || "Points", finWord = P.get("fin") || "";
 	WIDE = P.get("wide") === "1" ? [Math.max(400, Math.min(3000, Number(P.get("w")) || 1658)), Math.max(120, Math.min(1000, Number(P.get("h")) || 290))] : null;
 	ACCENT = hex(P.get("col"), "#3fbf7f");
-	WIN = hex(P.get("cw"), "#61E761");
-	LOSS = hex(P.get("cl"), "#E05555");
 	document.body.innerHTML = "";
 	if (!/^\d+$/.test(acc)) return DLRPage.tell(P, "error");
 	Promise.all([load(acc), DLRPage.loadSeasons()]).then(function (r) {
