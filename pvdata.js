@@ -16,6 +16,12 @@ var DLRPV = (function () {
 		});
 	}
 
+	// deadlock-api's bulk look-up of matches answers 404 when it has none of those asked for (a match just played on its
+	// own: nearly always): an empty answer, not a failure
+	function noneThere(e) {
+		return String(e) === "HTTP 404" ? [] : Promise.reject(e);
+	}
+
 	// ---------- match history ----------
 	// compact, newest first: [match id, hero, start, duration s, match mode, game mode, win, k, d, a, souls, last hits,
 	// denies, rank gain, badge, placement match, demotion protection used, left the match, from the game only, low
@@ -44,14 +50,14 @@ var DLRPV = (function () {
 		return out.sort(function (a, b) { return b[2] - a[2]; });
 	}
 
-	// the other players' kept histories, oldest first: [key, time kept, size] (the time is read off the start of the
-	// text, {"at":..., so the big lists are not parsed)
-	function otherHistories(acc) {
+	// what is kept under prefix for the other players, oldest first: [key, time kept, size] (the time is read off the
+	// start of the text, {"at":..., so the big lists are not parsed)
+	function keptOthers(prefix, acc) {
 		var out = [];
 		try {
 			for (var i = 0; i < localStorage.length; i++) {
 				var k = localStorage.key(i);
-				if (k && k.indexOf(MH_PREFIX) === 0 && k !== MH_PREFIX + acc) {
+				if (k && k.indexOf(prefix) === 0 && k !== prefix + acc) {
 					var text = localStorage.getItem(k) || "", at = /^\{"at":(\d+)/.exec(text);
 					out.push([k, at ? Number(at[1]) : 0, text.length]);
 				}
@@ -119,11 +125,16 @@ var DLRPV = (function () {
 		mem.unshift([acc, e]);
 		if (mem.length > MEM_KEEP) mem.length = MEM_KEEP;
 	}
+	function remembered(acc) {
+		var x = mem.filter(function (x) { return x[0] === acc; })[0];
+		return x ? x[1] : null;
+	}
 
 	// what this browser keeps of a player's history: { at, d } or null (too old: null too). An entry from the
 	// localStorage days moves to disk.
 	function readKept(acc) {
-		for (var i = 0; i < mem.length; i++) if (mem[i][0] === acc) return Promise.resolve(Date.now() - mem[i][1].at < MH_MAX_MS ? mem[i][1] : null);
+		var m = remembered(acc);
+		if (m) return Promise.resolve(Date.now() - m.at < MH_MAX_MS ? m : null);
 		var old = DLRPage.read(MH_PREFIX + acc, MH_MAX_MS);
 		if (!IDB) return Promise.resolve(old);
 		return req(DB_STORE, "readonly", function (s) { return s.get(acc); }).then(function (e) {
@@ -134,7 +145,8 @@ var DLRPV = (function () {
 				try { localStorage.removeItem(MH_PREFIX + acc); } catch (x) { }
 			}
 			// (a fresher one came while the disk was read)
-			for (var i = 0; i < mem.length; i++) if (mem[i][0] === acc && !(e && e.at > mem[i][1].at)) return mem[i][1];
+			var now = remembered(acc);
+			if (now && !(e && e.at > now.at)) return now;
 			if (!e || !e.d || Date.now() - e.at >= MH_MAX_MS) return null;
 			remember(acc, e);
 			return e;
@@ -160,7 +172,7 @@ var DLRPV = (function () {
 
 	function keepLocal(acc, list) {
 		var text = JSON.stringify({ at: Date.now(), d: list });
-		var others = otherHistories(acc), size = text.length;
+		var others = keptOthers(MH_PREFIX, acc), size = text.length;
 		others.forEach(function (x) { size += x[2]; });
 		for (var i = 0; i < others.length && (others.length - i >= MH_KEEP || size > MH_BUDGET); i++) {
 			size -= others[i][2];
@@ -169,7 +181,7 @@ var DLRPV = (function () {
 		try {
 			localStorage.setItem(MH_PREFIX + acc, text);
 		} catch (e) {
-			otherHistories(acc).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
+			keptOthers(MH_PREFIX, acc).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
 			try { localStorage.setItem(MH_PREFIX + acc, text); } catch (x) { }
 		}
 	}
@@ -291,18 +303,8 @@ var DLRPV = (function () {
 	}
 	// other players' kept ones beyond keep, the ones kept the longest ago first
 	function trimNatives(acc, keep) {
-		var all = [];
-		try {
-			for (var i = 0; i < localStorage.length; i++) {
-				var k = localStorage.key(i);
-				if (k && k.indexOf(NAT_PREFIX) === 0 && k !== NAT_PREFIX + acc) {
-					var m = /^\{"at":(\d+)/.exec(localStorage.getItem(k) || "");
-					all.push([k, m ? Number(m[1]) : 0]);
-				}
-			}
-		} catch (x) { return; }
-		all.sort(function (a, b) { return b[1] - a[1]; });
-		all.slice(Math.max(0, keep - 1)).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
+		var all = keptOthers(NAT_PREFIX, acc);
+		all.slice(0, Math.max(0, all.length - keep + 1)).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
 	}
 	// souls: the game's number, but the exact one where the game's is only it rounded (34k, 35.2k)
 	function soulsOf(told, exact) {
@@ -606,7 +608,7 @@ var DLRPV = (function () {
 		if (!want.length) return Promise.resolve(out);
 		if (onKept && Object.keys(out).length) onKept(Object.assign({}, out));
 		return api("/v1/matches/metadata?match_ids=" + want.slice(0, 20).join(",") + "&include_player_items=true&include_player_info=true&include_info=false" +
-			"&account_ids=" + acc + "&only_filtered_players=true").then(function (list) {
+			"&account_ids=" + acc + "&only_filtered_players=true").catch(noneThere).then(function (list) {
 			var add = {};
 			(list || []).forEach(function (m) {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
@@ -712,10 +714,9 @@ var DLRPV = (function () {
 		}
 		all[id] = { t: Date.now(), a: a };
 		if (full || (was && was.f)) { all[id].f = 1; all[id].c = c; }
-		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; }), keep = CAPS_MAX;
-		ids.slice(keep).forEach(function (k) { delete all[k]; });
+		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; });
 		// (the storage full: fewer of them)
-		for (; keep >= 10; keep = Math.floor(keep / 2)) {
+		for (var keep = CAPS_MAX; keep >= 10; keep = Math.floor(keep / 2)) {
 			ids.slice(keep).forEach(function (k) { delete all[k]; });
 			if (DLRPage.put(CAPS_KEY, JSON.stringify({ m: all }))) return n;
 		}
@@ -756,10 +757,9 @@ var DLRPV = (function () {
 		return p;
 	}
 	function single(ids, startOf, onOne) {
-		var full = {}, all = caps();
-		for (var k in all) if (Object.prototype.hasOwnProperty.call(all, k) && all[k].f) full[k] = 1;
+		var all = caps();
 		// (fetched before: whatever is not there is not in the match)
-		ids = ids.filter(function (id) { return /^\d{6,12}$/.test(String(id)) && !full[id] && startOf(id); }).sort(function (a, b) { return b - a; });
+		ids = ids.filter(function (id) { return /^\d{6,12}$/.test(String(id)) && !(all[id] && all[id].f) && startOf(id); }).sort(function (a, b) { return b - a; });
 		function take(id) {
 			return function (d) {
 				var mi = d && d.match_info, players = {};
@@ -774,8 +774,8 @@ var DLRPV = (function () {
 		var stored = ids.filter(function (id) { return !(now - (s.miss[id] || 0) < ONE_MISS_MS); }).slice(0, ONE_PER_JOB);
 		return Promise.all(stored.map(function (id) {
 			return askOne(id).then(take(id)).catch(function (e) {
-				// (no answer at all, or too many asked: that says nothing about the match)
-				if (!/^network|^cooldown|HTTP 429/.test(String(e))) left.push(id);
+				// (no answer at all, too many asked, or the server in trouble: that says nothing about the match)
+				if (!/^network|^cooldown|HTTP (429|5\d\d)/.test(String(e))) left.push(id);
 			});
 		})).then(function () {
 			// (those deadlock-api does not have now)
@@ -793,10 +793,7 @@ var DLRPV = (function () {
 	var UP_KEY = "dlr_up", UP_AFTER_H = [0, 2.5, 6, 24, 72], UP_MAX = 50;   // { m: match id -> [times asked, not before] }
 	var upOnWay = null;
 	function upKept() {
-		try {
-			var e = JSON.parse(localStorage.getItem(UP_KEY) || "null");
-			return e && e.m && typeof e.m === "object" ? e.m : {};
-		} catch (x) { return {}; }
+		return storeOf(UP_KEY, 0, true);
 	}
 	function upKeep(m) {
 		Object.keys(m).sort(function (a, b) { return b - a; }).slice(UP_MAX).forEach(function (id) { delete m[id]; });
@@ -813,11 +810,11 @@ var DLRPV = (function () {
 		if (upOnWay) return upOnWay;
 		var now = Date.now(), m = upKept(), due = Object.keys(m).filter(function (id) { return m[id][0] < UP_AFTER_H.length && m[id][1] <= now; });
 		if (!due.length) return Promise.resolve();
-		return upOnWay = DLRPage.get("/v1/matches/metadata?match_ids=" + due.join(",") + "&include_info=true", "up").then(function (list) {
+		return upOnWay = DLRPage.get("/v1/matches/metadata?match_ids=" + due.join(",") + "&include_info=true", "up").catch(noneThere).then(function (list) {
 			var there = {}, m2 = upKept();
 			(list || []).forEach(function (x) { there[x.match_id] = 1; });
 			due.forEach(function (id) {
-				var n = (m2[id] || m[id])[0] + 1;
+				var n = m[id][0] + 1;   // (as it was when asked: another page may have asked at the same time)
 				// (there, or asked for the last time: stays noted, so that a look at the old table does not start anew)
 				m2[id] = there[id] || n >= UP_AFTER_H.length ? [UP_AFTER_H.length, 0] : [n, now + (UP_AFTER_H[n] - UP_AFTER_H[n - 1]) * 3600 * 1000];
 			});
@@ -933,7 +930,6 @@ var DLRPV = (function () {
 	}
 
 	// ---------- per-hero stats ----------
-
 	function seasonRange(which) {
 		if (!which || which === "all") return null;
 		var list = DLRPage.seasons(), s = which === "cur" ? DLRPage.seasonAt(Date.now() / 1000) : list.filter(function (x) { return String(x.n) === String(which); })[0];
@@ -942,17 +938,19 @@ var DLRPV = (function () {
 	function rangeQuery(r) {
 		return r ? "&min_unix_timestamp=" + r[0] + (r[1] ? "&max_unix_timestamp=" + r[1] : "") : "";
 	}
+	function inRange(t, r) {
+		return !r || (t >= r[0] && (!r[1] || t < r[1]));
+	}
 
-	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
-	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
-	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600;
-	// (old: what is kept, whatever its age, or a rejection: nothing is asked)
 	// "cur" in a kept answer's key: the season's number (else the last season's would be shown as the new one)
 	function seasonKey(which) {
 		return which === "cur" ? String(DLRPage.seasonAt(Date.now() / 1000).n) : which;
 	}
+	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
+	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
+	// (old: what is kept, whatever its age, or a rejection: nothing is asked)
 	// (part of it missing (miss): asked again MISS_MS later. Two jobs at once share one look-up.)
-	var MISS_MS = MIN, playedOnWay = {};
+	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600, MISS_MS = MIN, playedOnWay = {};
 	function untilPlayed(acc, key, ttl, load, old) {
 		var c = DLRPage.read(key, PLAYED_MS);
 		if (old) return c && c.d ? Promise.resolve(c.d) : Promise.reject("none kept");
@@ -985,7 +983,7 @@ var DLRPV = (function () {
 			if (!r[1] && !nat) return rates || Promise.reject("stats");
 			var range = seasonRange(season), by = {}, known = {};
 			matches(withNatives(acc, r[1] ? r[1].d : []), { mode: mode }).forEach(function (m) {
-				if (!counted(m) || !m[M.hero] || (range && (m[M.t] < range[0] || (range[1] && m[M.t] >= range[1])))) return;
+				if (!counted(m) || !m[M.hero] || !inRange(m[M.t], range)) return;
 				var e = by[m[M.hero]] || (by[m[M.hero]] = [m[M.hero], 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, 0, 0, 0, 0, 0, 0, 0]);
 				e[1]++;
 				e[2] += m[M.win] ? 1 : 0;
@@ -1149,10 +1147,7 @@ var DLRPV = (function () {
 		var kept = susAsked[acc];
 		if (kept && !(kept.susDone && (fresh || Date.now() - kept.susDone > SUS_ROWS_MS))) return kept;
 		var p = susAsked[acc] = DLRPage.get("/v1/matches/metadata?account_ids=" + acc + "&only_filtered_players=true&include_player_final_stats=true&include_info=true" +
-			"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N, "sus").catch(function (e) {
-			// (404: no such matches)
-			return /404/.test(String(e)) ? [] : Promise.reject(e);
-		}).then(function (list) {
+			"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N, "sus").catch(noneThere).then(function (list) {
 			return (list || []).map(function (m) {
 				var p = (m.players || []).filter(function (x) { return String(x.account_id) === String(acc); })[0], f = p && p.final_stats;
 				var c = (f && f.custom_user_stats) || {}, a = "Enemy Hero Accuracy##";
@@ -1280,7 +1275,7 @@ var DLRPV = (function () {
 					whole.forEach(function (x) { x[3].forEach(function (id) { party[id] = 1; }); });
 					var s = [0, 0, 0, 0];
 					mh.forEach(function (m) {
-						if (!counted(m) || (r0 && (m[M.t] < r0[0] || (r0[1] && m[M.t] >= r0[1])))) return;
+						if (!counted(m) || !inRange(m[M.t], r0)) return;
 						if (party[m[M.id]]) { s[0]++; s[1] += m[M.win]; } else { s[2]++; s[3] += m[M.win]; }
 					});
 					out.s = s;
@@ -1294,21 +1289,24 @@ var DLRPV = (function () {
 	}
 
 	// ---------- rank history ----------
+	// ranked matches with a badge, one per match, oldest first: [start time, badge, rank points it gave]
+	function rankPoints(list) {
+		var seen = {}, out = [];
+		list.forEach(function (m) {
+			if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
+			seen[m[M.id]] = 1;
+			out.push([m[M.t], m[M.badge], m[M.delta] || 0]);
+		});
+		return out.sort(function (a, b) { return a[0] - b[0]; });
+	}
 	// one season's rank, match by match, for the profile's native chart: { s: season shown, ss: seasons with ranked
 	// matches, p: [level after each match, oldest first] (level = (tier-1)*6 + subrank-1 + share of the subrank; at
 	// most RH_MAX of them, evenly picked, the last always kept), b: [first badge, last badge] }
 	var RH_MAX = 120;
 	function rankHistory(acc, season) {
 		return Promise.all([history(acc, false), DLRPage.loadSeasons()]).then(function (r) {
-			var pts = [], seen = {};
-			r[0].d.forEach(function (m) {
-				if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
-				seen[m[M.id]] = 1;
-				pts.push([m[M.t], m[M.badge], m[M.delta] || 0]);
-			});
-			pts.sort(function (x, y) { return x[0] - y[0]; });
 			var kept = typeof stored === "function" ? stored(acc) : null, g = kept && kept.g;
-			var all = DLRPage.curve(pts, g ? [g[0], g[1]] : null), ss = [];
+			var all = DLRPage.curve(rankPoints(r[0].d), g ? [g[0], g[1]] : null), ss = [];
 			all.forEach(function (x) { if (ss.indexOf(x[3]) < 0) ss.push(x[3]); });
 			var cur = ss.indexOf(season) >= 0 ? season : ss[ss.length - 1] || 0;
 			var mine = all.filter(function (x) { return x[3] === cur; }), step = Math.max(1, mine.length / RH_MAX), out = [];
@@ -1340,8 +1338,8 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, ahead: ahead, packItems: packItems, itemList: itemList, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, upload: upload, uploadDue: uploadDue, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, rankPoints: rankPoints, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, ahead: ahead, packItems: packItems, itemList: itemList, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, upload: upload, uploadDue: uploadDue, heroStats: heroStats,
 		stats: stats, susRows: susRows, suspect: suspect, susHolds: susHolds, suspicion: suspicion, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
-		itemCards: itemCards, compactItem: compactItem };
+		itemCards: itemCards };
 })();
