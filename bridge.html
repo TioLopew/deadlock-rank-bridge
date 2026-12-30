@@ -142,22 +142,24 @@ var DLRPage = (function () {
 	function viaMs(v) {
 		return v.c ? VIA_MS : Math.min(VIA_MS, SLOW_MS * Math.pow(2, (v.n || 1) - 1));
 	}
+	function viaKept() {
+		try { return JSON.parse(localStorage.getItem(VIA_KEY) || "null"); } catch (e) { return null; }
+	}
 	function viaWay() {
-		try {
-			var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
-			return v && Date.now() - v.t < viaMs(v) && WAYS.indexOf(v.w) > 0 ? v.w : "";
-		} catch (e) { return ""; }
+		var v = viaKept();
+		return v && Date.now() - v.t < viaMs(v) && WAYS.indexOf(v.w) > 0 ? v.w : "";
 	}
 
 	// (the kept way was taken because the straight one was cut, not only slow)
 	function viaCut() {
-		try { return !!JSON.parse(localStorage.getItem(VIA_KEY) || "null").c; } catch (e) { return false; }
+		var v = viaKept();
+		return !!(v && v.c);
 	}
 
 	function keepWay(w, cut) {
 		try {
 			if (w && w !== WAYS[0]) {
-				var v = JSON.parse(localStorage.getItem(VIA_KEY) || "null");
+				var v = viaKept();
 				if (!cut && v && v.w === w && Date.now() - v.t < SLOW_ONE_MS) return;
 				var again = v && v.n && Date.now() - v.t < viaMs(v) + SLOW_AGAIN_MS;
 				localStorage.setItem(VIA_KEY, JSON.stringify(cut ? { w: w, t: Date.now(), c: 1 } : { w: w, t: Date.now(), n: again ? v.n + 1 : 1 }));
@@ -169,7 +171,7 @@ var DLRPage = (function () {
 	// { status, headers, data } of an answer (data: its json when ok); rejects { net } when no whole answer came.
 	// onSlow(): no answer by FIRST_MS (it goes on waiting till HEAD_MS). The promise's abort() gives it up.
 	function fetchJson(url, fresh, onSlow) {
-		var abort = null;
+		var abort;
 		var p = new Promise(function (resolve, reject) {
 			var over = false, ctl = null, timer = null, slowTimer = null, started = Date.now();
 			try { ctl = typeof AbortController === "function" ? new AbortController() : null; } catch (e) { ctl = null; }
@@ -233,7 +235,7 @@ var DLRPage = (function () {
 				return pump();
 			}).catch(function (e) { fail(String(e && e.message || e)); });
 		});
-		p.abort = function () { if (abort) abort(); };
+		p.abort = abort;
 		return p;
 	}
 
@@ -252,10 +254,8 @@ var DLRPage = (function () {
 			// starts the next way; false when none is left
 			function launch() {
 				if (over || next >= order.length) return false;
-				var way = order[next++], slowSeen = false, f;
-				f = fetchJson(way + path, fresh, function () {
-					if (slowSeen) return;
-					slowSeen = f.slow = true;
+				var way = order[next++], f = fetchJson(way + path, fresh, function () {
+					f.slow = true;
 					launch();
 				});
 				running.push(f);
@@ -276,7 +276,8 @@ var DLRPage = (function () {
 					}
 					finish();
 					// (the kept way is written only when the way changes: its time is when the switch happened)
-					if (way !== (kept || WAYS[0]) && (way === WAYS[0] || cut || (!heavy && slowWay()))) keepWay(way, cut);
+					// (nor for one whose own way on is cut, though it was the last to say so)
+					if (way !== (kept || WAYS[0]) && PROXY_FAIL.indexOf(x.status) < 0 && (way === WAYS[0] || cut || (!heavy && slowWay()))) keepWay(way, cut);
 					resolve(x);
 				}, function (e) {
 					running = running.filter(function (r) { return r !== f; });
@@ -295,7 +296,7 @@ var DLRPage = (function () {
 				if (lastAnswer) resolve(lastAnswer);
 				else reject(lastErr || { net: "no way" });
 			}
-			if (!launch()) reject({ net: "no way" });
+			launch();
 		});
 	}
 
@@ -334,8 +335,7 @@ var DLRPage = (function () {
 	var ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 
 	// ranked seasons, oldest first: { n, name, start, end (unix s), xp: points per subrank step, lb: leaderboard id }.
-	// deadlock-api's list
-	// (/v1/assets/ranked-seasons, kept a day) replaces this built-in copy once loaded.
+	// deadlock-api's list (/v1/assets/ranked-seasons, kept a day) replaces this built-in copy once loaded.
 	var SEASONS_KEY = "dlr_seasons2", SEASONS_MS = 24 * 3600 * 1000;
 	var BUILT_IN = [
 		{ n: 1, name: "Beta Season 1", start: 1785430800, end: 1793908800, xp: [1000, 1000, 1000, 1000, 1000, 2000], lb: 1001 },
@@ -380,7 +380,7 @@ var DLRPage = (function () {
 				var got = [];
 				try { got = parseSeasons(list); } catch (x) { }
 				if (!got.length) seasonsFailed = Date.now();
-				if (got.length) {
+				else {
 					seasonList = got;
 					try { localStorage.setItem(SEASONS_KEY, JSON.stringify({ at: Date.now(), list: got })); } catch (x) { }
 				}
@@ -517,7 +517,7 @@ var DLRPage = (function () {
 	}
 
 	var self_ = {
-		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, soon: soon, percentile: percentile, shoots: shoots, get: get, apiFetch: apiFetch, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS, KEEP_MS: KEEP_MS,
+		params: params, tell: tell, esc: esc, read: read, write: write, put: put, makeRoom: null, cached: cached, soon: soon, percentile: percentile, shoots: shoots, get: get, viaMirror: viaMirror, sharedWay: sharedWay, viaWay: viaWay, WAYS: WAYS,
 		MAX_TIER: MAX_TIER, COLORS: COLORS, ROMAN: ROMAN, split: split, progress: progress, curve: curve,
 		seasons: seasons, loadSeasons: loadSeasons, seasonAt: seasonAt, range: range, parseSeasons: parseSeasons,
 		monotonePath: monotonePath, lift: lift, r2: r2, message: message
@@ -687,6 +687,12 @@ var DLRPV = (function () {
 		});
 	}
 
+	// deadlock-api's bulk look-up of matches answers 404 when it has none of those asked for (a match just played on its
+	// own: nearly always): an empty answer, not a failure
+	function noneThere(e) {
+		return String(e) === "HTTP 404" ? [] : Promise.reject(e);
+	}
+
 	// ---------- match history ----------
 	// compact, newest first: [match id, hero, start, duration s, match mode, game mode, win, k, d, a, souls, last hits,
 	// denies, rank gain, badge, placement match, demotion protection used, left the match, from the game only, low
@@ -715,14 +721,14 @@ var DLRPV = (function () {
 		return out.sort(function (a, b) { return b[2] - a[2]; });
 	}
 
-	// the other players' kept histories, oldest first: [key, time kept, size] (the time is read off the start of the
-	// text, {"at":..., so the big lists are not parsed)
-	function otherHistories(acc) {
+	// what is kept under prefix for the other players, oldest first: [key, time kept, size] (the time is read off the
+	// start of the text, {"at":..., so the big lists are not parsed)
+	function keptOthers(prefix, acc) {
 		var out = [];
 		try {
 			for (var i = 0; i < localStorage.length; i++) {
 				var k = localStorage.key(i);
-				if (k && k.indexOf(MH_PREFIX) === 0 && k !== MH_PREFIX + acc) {
+				if (k && k.indexOf(prefix) === 0 && k !== prefix + acc) {
 					var text = localStorage.getItem(k) || "", at = /^\{"at":(\d+)/.exec(text);
 					out.push([k, at ? Number(at[1]) : 0, text.length]);
 				}
@@ -790,11 +796,16 @@ var DLRPV = (function () {
 		mem.unshift([acc, e]);
 		if (mem.length > MEM_KEEP) mem.length = MEM_KEEP;
 	}
+	function remembered(acc) {
+		var x = mem.filter(function (x) { return x[0] === acc; })[0];
+		return x ? x[1] : null;
+	}
 
 	// what this browser keeps of a player's history: { at, d } or null (too old: null too). An entry from the
 	// localStorage days moves to disk.
 	function readKept(acc) {
-		for (var i = 0; i < mem.length; i++) if (mem[i][0] === acc) return Promise.resolve(Date.now() - mem[i][1].at < MH_MAX_MS ? mem[i][1] : null);
+		var m = remembered(acc);
+		if (m) return Promise.resolve(Date.now() - m.at < MH_MAX_MS ? m : null);
 		var old = DLRPage.read(MH_PREFIX + acc, MH_MAX_MS);
 		if (!IDB) return Promise.resolve(old);
 		return req(DB_STORE, "readonly", function (s) { return s.get(acc); }).then(function (e) {
@@ -805,7 +816,8 @@ var DLRPV = (function () {
 				try { localStorage.removeItem(MH_PREFIX + acc); } catch (x) { }
 			}
 			// (a fresher one came while the disk was read)
-			for (var i = 0; i < mem.length; i++) if (mem[i][0] === acc && !(e && e.at > mem[i][1].at)) return mem[i][1];
+			var now = remembered(acc);
+			if (now && !(e && e.at > now.at)) return now;
 			if (!e || !e.d || Date.now() - e.at >= MH_MAX_MS) return null;
 			remember(acc, e);
 			return e;
@@ -831,7 +843,7 @@ var DLRPV = (function () {
 
 	function keepLocal(acc, list) {
 		var text = JSON.stringify({ at: Date.now(), d: list });
-		var others = otherHistories(acc), size = text.length;
+		var others = keptOthers(MH_PREFIX, acc), size = text.length;
 		others.forEach(function (x) { size += x[2]; });
 		for (var i = 0; i < others.length && (others.length - i >= MH_KEEP || size > MH_BUDGET); i++) {
 			size -= others[i][2];
@@ -840,7 +852,7 @@ var DLRPV = (function () {
 		try {
 			localStorage.setItem(MH_PREFIX + acc, text);
 		} catch (e) {
-			otherHistories(acc).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
+			keptOthers(MH_PREFIX, acc).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
 			try { localStorage.setItem(MH_PREFIX + acc, text); } catch (x) { }
 		}
 	}
@@ -962,18 +974,8 @@ var DLRPV = (function () {
 	}
 	// other players' kept ones beyond keep, the ones kept the longest ago first
 	function trimNatives(acc, keep) {
-		var all = [];
-		try {
-			for (var i = 0; i < localStorage.length; i++) {
-				var k = localStorage.key(i);
-				if (k && k.indexOf(NAT_PREFIX) === 0 && k !== NAT_PREFIX + acc) {
-					var m = /^\{"at":(\d+)/.exec(localStorage.getItem(k) || "");
-					all.push([k, m ? Number(m[1]) : 0]);
-				}
-			}
-		} catch (x) { return; }
-		all.sort(function (a, b) { return b[1] - a[1]; });
-		all.slice(Math.max(0, keep - 1)).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
+		var all = keptOthers(NAT_PREFIX, acc);
+		all.slice(0, Math.max(0, all.length - keep + 1)).forEach(function (x) { try { localStorage.removeItem(x[0]); } catch (y) { } });
 	}
 	// souls: the game's number, but the exact one where the game's is only it rounded (34k, 35.2k)
 	function soulsOf(told, exact) {
@@ -1277,7 +1279,7 @@ var DLRPV = (function () {
 		if (!want.length) return Promise.resolve(out);
 		if (onKept && Object.keys(out).length) onKept(Object.assign({}, out));
 		return api("/v1/matches/metadata?match_ids=" + want.slice(0, 20).join(",") + "&include_player_items=true&include_player_info=true&include_info=false" +
-			"&account_ids=" + acc + "&only_filtered_players=true").then(function (list) {
+			"&account_ids=" + acc + "&only_filtered_players=true").catch(noneThere).then(function (list) {
 			var add = {};
 			(list || []).forEach(function (m) {
 				var pl = (m.players || []).filter(function (p) { return String(p.account_id) === String(acc); })[0];
@@ -1383,10 +1385,9 @@ var DLRPV = (function () {
 		}
 		all[id] = { t: Date.now(), a: a };
 		if (full || (was && was.f)) { all[id].f = 1; all[id].c = c; }
-		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; }), keep = CAPS_MAX;
-		ids.slice(keep).forEach(function (k) { delete all[k]; });
+		var ids = Object.keys(all).sort(function (x, y) { return all[y].t - all[x].t; });
 		// (the storage full: fewer of them)
-		for (; keep >= 10; keep = Math.floor(keep / 2)) {
+		for (var keep = CAPS_MAX; keep >= 10; keep = Math.floor(keep / 2)) {
 			ids.slice(keep).forEach(function (k) { delete all[k]; });
 			if (DLRPage.put(CAPS_KEY, JSON.stringify({ m: all }))) return n;
 		}
@@ -1427,10 +1428,9 @@ var DLRPV = (function () {
 		return p;
 	}
 	function single(ids, startOf, onOne) {
-		var full = {}, all = caps();
-		for (var k in all) if (Object.prototype.hasOwnProperty.call(all, k) && all[k].f) full[k] = 1;
+		var all = caps();
 		// (fetched before: whatever is not there is not in the match)
-		ids = ids.filter(function (id) { return /^\d{6,12}$/.test(String(id)) && !full[id] && startOf(id); }).sort(function (a, b) { return b - a; });
+		ids = ids.filter(function (id) { return /^\d{6,12}$/.test(String(id)) && !(all[id] && all[id].f) && startOf(id); }).sort(function (a, b) { return b - a; });
 		function take(id) {
 			return function (d) {
 				var mi = d && d.match_info, players = {};
@@ -1445,8 +1445,8 @@ var DLRPV = (function () {
 		var stored = ids.filter(function (id) { return !(now - (s.miss[id] || 0) < ONE_MISS_MS); }).slice(0, ONE_PER_JOB);
 		return Promise.all(stored.map(function (id) {
 			return askOne(id).then(take(id)).catch(function (e) {
-				// (no answer at all, or too many asked: that says nothing about the match)
-				if (!/^network|^cooldown|HTTP 429/.test(String(e))) left.push(id);
+				// (no answer at all, too many asked, or the server in trouble: that says nothing about the match)
+				if (!/^network|^cooldown|HTTP (429|5\d\d)/.test(String(e))) left.push(id);
 			});
 		})).then(function () {
 			// (those deadlock-api does not have now)
@@ -1464,10 +1464,7 @@ var DLRPV = (function () {
 	var UP_KEY = "dlr_up", UP_AFTER_H = [0, 2.5, 6, 24, 72], UP_MAX = 50;   // { m: match id -> [times asked, not before] }
 	var upOnWay = null;
 	function upKept() {
-		try {
-			var e = JSON.parse(localStorage.getItem(UP_KEY) || "null");
-			return e && e.m && typeof e.m === "object" ? e.m : {};
-		} catch (x) { return {}; }
+		return storeOf(UP_KEY, 0, true);
 	}
 	function upKeep(m) {
 		Object.keys(m).sort(function (a, b) { return b - a; }).slice(UP_MAX).forEach(function (id) { delete m[id]; });
@@ -1484,11 +1481,11 @@ var DLRPV = (function () {
 		if (upOnWay) return upOnWay;
 		var now = Date.now(), m = upKept(), due = Object.keys(m).filter(function (id) { return m[id][0] < UP_AFTER_H.length && m[id][1] <= now; });
 		if (!due.length) return Promise.resolve();
-		return upOnWay = DLRPage.get("/v1/matches/metadata?match_ids=" + due.join(",") + "&include_info=true", "up").then(function (list) {
+		return upOnWay = DLRPage.get("/v1/matches/metadata?match_ids=" + due.join(",") + "&include_info=true", "up").catch(noneThere).then(function (list) {
 			var there = {}, m2 = upKept();
 			(list || []).forEach(function (x) { there[x.match_id] = 1; });
 			due.forEach(function (id) {
-				var n = (m2[id] || m[id])[0] + 1;
+				var n = m[id][0] + 1;   // (as it was when asked: another page may have asked at the same time)
 				// (there, or asked for the last time: stays noted, so that a look at the old table does not start anew)
 				m2[id] = there[id] || n >= UP_AFTER_H.length ? [UP_AFTER_H.length, 0] : [n, now + (UP_AFTER_H[n] - UP_AFTER_H[n - 1]) * 3600 * 1000];
 			});
@@ -1604,7 +1601,6 @@ var DLRPV = (function () {
 	}
 
 	// ---------- per-hero stats ----------
-
 	function seasonRange(which) {
 		if (!which || which === "all") return null;
 		var list = DLRPage.seasons(), s = which === "cur" ? DLRPage.seasonAt(Date.now() / 1000) : list.filter(function (x) { return String(x.n) === String(which); })[0];
@@ -1613,17 +1609,19 @@ var DLRPV = (function () {
 	function rangeQuery(r) {
 		return r ? "&min_unix_timestamp=" + r[0] + (r[1] ? "&max_unix_timestamp=" + r[1] : "") : "";
 	}
+	function inRange(t, r) {
+		return !r || (t >= r[0] && (!r[1] || t < r[1]));
+	}
 
-	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
-	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
-	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600;
-	// (old: what is kept, whatever its age, or a rejection: nothing is asked)
 	// "cur" in a kept answer's key: the season's number (else the last season's would be shown as the new one)
 	function seasonKey(which) {
 		return which === "cur" ? String(DLRPage.seasonAt(Date.now() / 1000).n) : which;
 	}
+	// What only changes when the player plays: kept under key for ttl, and past it (up to PLAYED_MS) as long as his
+	// newest match had ended PLAYED_LAG_S before it was taken (deadlock-api needs some time to take a match in).
+	// (old: what is kept, whatever its age, or a rejection: nothing is asked)
 	// (part of it missing (miss): asked again MISS_MS later. Two jobs at once share one look-up.)
-	var MISS_MS = MIN, playedOnWay = {};
+	var PLAYED_MS = 14 * DAYMS, PLAYED_LAG_S = 2 * 3600, MISS_MS = MIN, playedOnWay = {};
 	function untilPlayed(acc, key, ttl, load, old) {
 		var c = DLRPage.read(key, PLAYED_MS);
 		if (old) return c && c.d ? Promise.resolve(c.d) : Promise.reject("none kept");
@@ -1656,7 +1654,7 @@ var DLRPV = (function () {
 			if (!r[1] && !nat) return rates || Promise.reject("stats");
 			var range = seasonRange(season), by = {}, known = {};
 			matches(withNatives(acc, r[1] ? r[1].d : []), { mode: mode }).forEach(function (m) {
-				if (!counted(m) || !m[M.hero] || (range && (m[M.t] < range[0] || (range[1] && m[M.t] >= range[1])))) return;
+				if (!counted(m) || !m[M.hero] || !inRange(m[M.t], range)) return;
 				var e = by[m[M.hero]] || (by[m[M.hero]] = [m[M.hero], 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, 0, 0, 0, 0, 0, 0, 0]);
 				e[1]++;
 				e[2] += m[M.win] ? 1 : 0;
@@ -1820,10 +1818,7 @@ var DLRPV = (function () {
 		var kept = susAsked[acc];
 		if (kept && !(kept.susDone && (fresh || Date.now() - kept.susDone > SUS_ROWS_MS))) return kept;
 		var p = susAsked[acc] = DLRPage.get("/v1/matches/metadata?account_ids=" + acc + "&only_filtered_players=true&include_player_final_stats=true&include_info=true" +
-			"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N, "sus").catch(function (e) {
-			// (404: no such matches)
-			return /404/.test(String(e)) ? [] : Promise.reject(e);
-		}).then(function (list) {
+			"&match_mode=ranked,unranked&game_mode=normal&order_by=start_time&order_direction=desc&limit=" + SUS_N, "sus").catch(noneThere).then(function (list) {
 			return (list || []).map(function (m) {
 				var p = (m.players || []).filter(function (x) { return String(x.account_id) === String(acc); })[0], f = p && p.final_stats;
 				var c = (f && f.custom_user_stats) || {}, a = "Enemy Hero Accuracy##";
@@ -1951,7 +1946,7 @@ var DLRPV = (function () {
 					whole.forEach(function (x) { x[3].forEach(function (id) { party[id] = 1; }); });
 					var s = [0, 0, 0, 0];
 					mh.forEach(function (m) {
-						if (!counted(m) || (r0 && (m[M.t] < r0[0] || (r0[1] && m[M.t] >= r0[1])))) return;
+						if (!counted(m) || !inRange(m[M.t], r0)) return;
 						if (party[m[M.id]]) { s[0]++; s[1] += m[M.win]; } else { s[2]++; s[3] += m[M.win]; }
 					});
 					out.s = s;
@@ -1965,21 +1960,24 @@ var DLRPV = (function () {
 	}
 
 	// ---------- rank history ----------
+	// ranked matches with a badge, one per match, oldest first: [start time, badge, rank points it gave]
+	function rankPoints(list) {
+		var seen = {}, out = [];
+		list.forEach(function (m) {
+			if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
+			seen[m[M.id]] = 1;
+			out.push([m[M.t], m[M.badge], m[M.delta] || 0]);
+		});
+		return out.sort(function (a, b) { return a[0] - b[0]; });
+	}
 	// one season's rank, match by match, for the profile's native chart: { s: season shown, ss: seasons with ranked
 	// matches, p: [level after each match, oldest first] (level = (tier-1)*6 + subrank-1 + share of the subrank; at
 	// most RH_MAX of them, evenly picked, the last always kept), b: [first badge, last badge] }
 	var RH_MAX = 120;
 	function rankHistory(acc, season) {
 		return Promise.all([history(acc, false), DLRPage.loadSeasons()]).then(function (r) {
-			var pts = [], seen = {};
-			r[0].d.forEach(function (m) {
-				if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
-				seen[m[M.id]] = 1;
-				pts.push([m[M.t], m[M.badge], m[M.delta] || 0]);
-			});
-			pts.sort(function (x, y) { return x[0] - y[0]; });
 			var kept = typeof stored === "function" ? stored(acc) : null, g = kept && kept.g;
-			var all = DLRPage.curve(pts, g ? [g[0], g[1]] : null), ss = [];
+			var all = DLRPage.curve(rankPoints(r[0].d), g ? [g[0], g[1]] : null), ss = [];
 			all.forEach(function (x) { if (ss.indexOf(x[3]) < 0) ss.push(x[3]); });
 			var cur = ss.indexOf(season) >= 0 ? season : ss[ss.length - 1] || 0;
 			var mine = all.filter(function (x) { return x[3] === cur; }), step = Math.max(1, mine.length / RH_MAX), out = [];
@@ -2011,10 +2009,10 @@ var DLRPV = (function () {
 		});
 	}
 
-	return { M: M, history: history, rankHistory: rankHistory, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, ahead: ahead, packItems: packItems, itemList: itemList, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, upload: upload, uploadDue: uploadDue, heroStats: heroStats,
+	return { M: M, history: history, rankHistory: rankHistory, rankPoints: rankPoints, matches: matches, streaks: streaks, row: row, summary: summary, builds: builds, ahead: ahead, packItems: packItems, itemList: itemList, keptBuilds: keptBuilds, mvps: mvps, moreBuilds: moreBuilds, keepCap: keepCap, capOf: capOf, single: single, upload: upload, uploadDue: uploadDue, heroStats: heroStats,
 		stats: stats, susRows: susRows, suspect: suspect, susHolds: susHolds, suspicion: suspicion, mates: mates, regulars: regulars, counted: counted, keepHistory: keepHistory, readKept: readKept,
 		keepNatives: keepNatives, natives: natives, withNatives: withNatives, dayCounts: dayCounts,
-		itemCards: itemCards, compactItem: compactItem };
+		itemCards: itemCards };
 })();
 </script><script>
 // Bridge page of the Deadlock rank mod, opened by the game in a hidden HTML panel (the game's HTML panels only open
@@ -2124,8 +2122,6 @@ Job.prototype.sendList = function (k, list, fin, extra) {
 	});
 };
 
-var API = "https://api.deadlock-api.com";
-
 // deadlock-api with a 429 cooldown per family of requests (shared.js: kept in the browser storage, so it holds across
 // jobs, pages and game restarts), straight or through the mod's mirrors when the straight way is cut
 function get(path, family) {
@@ -2169,17 +2165,11 @@ var STORE_KEEP_MS = 60 * 24 * 3600 * 1000;
 var PROFILE_MH_FRESH_MS = 15 * 60 * 1000;
 
 function stored(acc) {
-	try {
-		var e = JSON.parse(localStorage.getItem(STORE_PREFIX + acc) || "null");
-		return e && Date.now() - e.at < STORE_KEEP_MS ? e : null;
-	} catch (x) {
-		return null;
-	}
+	return DLRPage.read(STORE_PREFIX + acc, STORE_KEEP_MS);
 }
 
 function store(acc, e) {
-	e.at = Date.now();
-	DLRPage.put(STORE_PREFIX + acc, JSON.stringify(e));
+	DLRPage.write(STORE_PREFIX + acc, e);
 }
 
 // only these fields (names) of e into what is kept of the player now: a job that runs for long does not take away what
@@ -2209,6 +2199,13 @@ function winStreak(r) {
 function oldSeason(r) {
 	var t = r && r.last_match && r.last_match.start_time;
 	return !!(r && r.badge > 0 && t && t < DLRPage.seasonAt(Date.now() / 1000).start);
+}
+
+// deadlock-api answers badge 0 also when the latest match came without its rank data (seen on 2026-12-29: an Eternus
+// with 423 ranked matches): his rank is not told then, it is not "no ranked match"
+function rankMissing(r) {
+	var m = r && r.last_match;
+	return !!m && !(r.badge > 0) && typeof m.player_rank_initial_calibration_games !== "number" && typeof m.player_rank_final_flat_progress !== "number";
 }
 
 // the badge as a job gets it: with sz >= 1 an earlier season's badge + OLD_SEASON, with sz >= 2 also the streak
@@ -2252,12 +2249,7 @@ var HISTORY_PREFIX = "dlr_rh_";
 var HISTORY_MAX = 40;
 
 function storedHistory(acc) {
-	try {
-		var e = JSON.parse(localStorage.getItem(HISTORY_PREFIX + acc) || "null");
-		return e && Date.now() - e.at < STORE_KEEP_MS ? e : null;
-	} catch (x) {
-		return null;
-	}
+	return DLRPage.read(HISTORY_PREFIX + acc, STORE_KEEP_MS);
 }
 
 // when a kept history was taken: "at" stands first in its text (the whole of it is long)
@@ -2277,18 +2269,6 @@ function storeHistory(acc, points) {
 		}
 		DLRPage.put(HISTORY_PREFIX + acc, JSON.stringify({ at: Date.now(), p: points }));
 	} catch (x) { }
-}
-
-// ranked matches with a badge, one per match, oldest first: [start time, badge, rank points it gave]
-// (from the kept history, DLRPV's compact rows)
-function rankPoints(matches) {
-	var seen = {}, out = [], M = DLRPV.M;
-	matches.forEach(function (m) {
-		if (m[M.mode] !== 4 || !(m[M.badge] > 0) || !m[M.t] || seen[m[M.id]]) return;
-		seen[m[M.id]] = 1;
-		out.push([m[M.t], m[M.badge], typeof m[M.delta] === "number" ? m[M.delta] : 0]);
-	});
-	return out.sort(function (a, b) { return a[0] - b[0]; });
 }
 
 // [best badge, season number] of the newest season in points ([[time, badge, gain], ...], oldest first), or null
@@ -2321,17 +2301,13 @@ function boardRegion(server) {
 	return "";
 }
 
+// (ttl 0: nothing holds; DLRPage.read would take its default)
 function readKept(key, ttl) {
-	try {
-		var e = JSON.parse(localStorage.getItem(key) || "null");
-		return e && Date.now() - e.at < ttl ? e : null;
-	} catch (x) {
-		return null;
-	}
+	return ttl ? DLRPage.read(key, ttl) : null;
 }
 
 function keepValue(key, value) {
-	DLRPage.put(key, JSON.stringify({ at: Date.now(), v: value }));
+	DLRPage.write(key, { v: value });
 }
 
 function board(region, id) {
@@ -2428,7 +2404,6 @@ function keptCfg() {
 	}
 }
 
-// the settings as a message: { k: "cfg", d: settings, at } or, none kept on this site, { k: "cfg", at: 0 }
 // (the switch "own matches to deadlock-api": on unless switched off)
 function uploads() {
 	var e = keptCfg();
@@ -2441,6 +2416,7 @@ function uploadOwn(id) {
 	DLRPV.uploadDue();
 }
 
+// the settings as a message: { k: "cfg", d: settings, at } or, none kept on this site, { k: "cfg", at: 0 }
 function cfgMessage() {
 	var e = keptCfg();
 	return e ? { k: "cfg", d: e.c, at: Number(e.at) || 0 } : { k: "cfg", at: 0 };
@@ -2485,11 +2461,7 @@ function prune() {
 		pruneCaches(CACHE_KEEP_MS);
 		storedKeys(BADGE_PREFIX).forEach(function (acc) { if (!storedBadge(acc)) localStorage.removeItem(BADGE_PREFIX + acc); });
 		storedKeys(HISTORY_PREFIX).forEach(function (acc) { if (Date.now() - historyAt(acc) >= STORE_KEEP_MS) localStorage.removeItem(HISTORY_PREFIX + acc); });
-		storedKeys(PARTY_PREFIX).forEach(function (key) {
-			var e = null;
-			try { e = JSON.parse(localStorage.getItem(PARTY_PREFIX + key) || "null"); } catch (x) { e = null; }
-			if (!e || Date.now() - e.at > PARTY_KEEP_MS) localStorage.removeItem(PARTY_PREFIX + key);
-		});
+		storedKeys(PARTY_PREFIX).forEach(function (key) { if (!readKept(PARTY_PREFIX + key, PARTY_KEEP_MS)) localStorage.removeItem(PARTY_PREFIX + key); });
 	} catch (x) { }
 }
 
@@ -2542,7 +2514,7 @@ function friendLists(accs) {
 	});
 }
 
-// the job's list of accounts (param "accs", or another one)
+// the job's list of accounts (param "accs"), or of other ids (another param)
 function accounts(job, param) {
 	return String(job.P.get(param || "accs") || "").split(",").filter(function (a) { return /^\d+$/.test(a); });
 }
@@ -2550,10 +2522,13 @@ function accounts(job, param) {
 // kept badges ([account, badge, age in ms]) as "account:badge:age in minutes" lists: the game takes them for as old as
 // they are, and still asks for the old ones
 function badgeLists(items) {
+	return joinParts(items.map(function (it) { return it[0] + ":" + it[1] + ":" + Math.floor(it[2] / 60000); }), MAX_MESSAGE - 1);
+}
+// texts joined with commas, a new part wherever one more would make it longer than max (the comma not counted)
+function joinParts(texts, max) {
 	var parts = [], cur = "";
-	items.forEach(function (it) {
-		var text = it[0] + ":" + it[1] + ":" + Math.floor(it[2] / 60000);
-		if (cur && cur.length + text.length + 1 > MAX_MESSAGE) {
+	texts.forEach(function (text) {
+		if (cur && cur.length + text.length > max) {
 			parts.push(cur);
 			cur = "";
 		}
@@ -2577,6 +2552,11 @@ function freshRanks(job, accs) {
 			var fresh = {};
 			list.forEach(function (r) {
 				var badge = typeof r.badge === "number" ? r.badge : 0, old = oldSeason(r), streak = winStreak(r);
+				var kept = rankMissing(r) ? storedBadge(r.account_id) : null;
+				if (kept && kept[0] > 0) {
+					fresh[r.account_id] = badgeFor(job, kept[0], kept[2] === 1, kept[3] || 0);
+					return;
+				}
 				storeBadge(r.account_id, badge, old, streak);
 				fresh[r.account_id] = badgeFor(job, badge, old, streak);
 			});
@@ -2613,13 +2593,13 @@ function rates(list, dist) {
 	};
 }
 
-var PLAYERS_GROUP = 8;
+var PLAYERS_GROUP = 8, PLAYERS_AT_ONCE = 2;
 
 var jobs = {
 	// The players of a list (accs), for their cards before anyone opens one: everything kept goes out at once, the ones
-	// never looked at are then looked up several at a time (one answer has about 50 KB a player).
+	// never looked at are then looked up several at a time (one answer has about 50 KB a player and takes 1 to 2.5 s; PLAYERS_AT_ONCE of them).
 	players: function (job) {
-		var accs = accounts(job).slice(0, 50), known = {}, missing = [];
+		var accs = accounts(job).slice(0, 50), known = {}, missing = [], running = 0;
 		job.send({ k: "hi" }, 0);
 		accs.forEach(function (acc) {
 			var e = stored(acc);
@@ -2630,7 +2610,8 @@ var jobs = {
 		function more() {
 			if (current !== job) return;
 			var group = missing.splice(0, PLAYERS_GROUP);
-			if (!group.length) return job.send({ k: "done" }, 1);
+			if (!group.length) return running ? undefined : job.send({ k: "done" }, 1);
+			running++;
 			Promise.all([get("/v1/players/hero-stats?account_ids=" + group.join(",") + "&game_mode=normal", "hero"), metrics()]).then(function (r) {
 				var by = {}, out = {};
 				(r[0] || []).forEach(function (h) { (by[h.account_id] || (by[h.account_id] = [])).push(h); });
@@ -2645,10 +2626,12 @@ var jobs = {
 					out[acc] = cardOf(e);
 				});
 				job.sendMap("pl", out, 0);
+			}).catch(function () { missing = []; }).then(function () {
+				running--;
 				more();
-			}, function () { job.send({ k: "done" }, 1); });
+			});
 		}
-		if (missing.length) more();
+		for (var i = 0; i < PLAYERS_AT_ONCE && missing.length; i++) more();
 	},
 
 	// one player's profile: accuracy / headshot rate, total games / wins / last hits, rank progress and the ranked
@@ -2696,8 +2679,23 @@ var jobs = {
 		if (oldHistory) give({ k: "h", d: oldHistory.p.length });
 		if (!saved.t && !saved.p && !saved.g) job.send({ k: "hi" }, 0);
 		// rank progress: badge and rank points after the latest ranked match
+		// (not told by deadlock-api: the badge of his latest ranked match in the history, without points)
+		var noRank = false, ranked = null;
+		function rankFromHistory() {
+			var last = noRank && ranked && ranked[ranked.length - 1];
+			if (!last) return;
+			var old = last[0] < DLRPage.seasonAt(Date.now() / 1000).start;
+			saved.g = [last[1], null, null, null, old ? 1 : 0, DLRPage.seasonAt(last[0]).n, 0];
+			storeBadge(acc, last[1], old, 0);
+			storeFields(acc, saved, ["g"]);
+			give({ k: "g", d: saved.g });
+		}
 		var progress = get("/v1/players/" + acc + "/rank", "prank").then(function (r) {
 			if (!r || typeof r.badge !== "number") return;
+			if (rankMissing(r)) {
+				noRank = true;
+				return rankFromHistory();
+			}
 			var fp = r.last_match && typeof r.last_match.player_rank_final_flat_progress === "number" ? r.last_match.player_rank_final_flat_progress : null;
 			// [badge, rank points, points into the subrank, points the subrank takes (both in the season of the
 			// latest ranked match; null for Eternus), 1 if that match is from an earlier season, its season number]
@@ -2783,7 +2781,8 @@ var jobs = {
 			// (his card is open: his profile may be next, the items of its first rows are looked up for it)
 			if (Number(job.P.get("sus")) === 2 && !DLRPage.sharedWay())
 				DLRPV.ahead(acc, DLRPV.matches(all, {}).slice(0, 20).map(function (m) { return m[M.id]; }).filter(Boolean));
-			var points = rankPoints(all);
+			var points = ranked = DLRPV.rankPoints(all);
+			rankFromHistory();
 			storeHistory(acc, points);
 			give({ k: "h", d: points.length });
 			// the best badge of the newest season the player has ranked matches in: [badge, season number]
@@ -2820,7 +2819,7 @@ var jobs = {
 			var acc = missing.shift();
 			DLRPV.susRows(acc).then(function (rows) {
 				var e = stored(acc) || { t: null, full: 0, p: null, g: null }, b = storedBadge(acc), out = {};
-				out[acc] = e.sus = DLRPV.suspect(rows, null, (e.g && e.g[0]) || b);
+				out[acc] = e.sus = DLRPV.suspect(rows, null, (e.g && e.g[0]) || (b && b[0]));
 				e.susAt = Date.now();
 				store(acc, e);
 				job.send({ k: "suss", d: out }, 0);
@@ -2849,7 +2848,7 @@ var jobs = {
 	// The mod's profile page as the game draws it (dlr_pv.js): one part per job (pvdata.js has what each carries).
 	//   part=mh&hero=&mode=&res=&season=&from=&n=&wait=   summary of the whole history, then the filtered rows from..from+n
 	//   part=b&ids=<match ids> | part=one&ids=         final builds of those matches
-//   part=items&lang=&ids=<item ids>                 the shop's cards of those items
+	//   part=items&lang=&ids=<item ids>                 the shop's cards of those items
 	//   part=heroes&season=&mode= | part=mates&side=&season= | part=style | part=stats&hero= | part=rh&season=
 	pv: function (job) {
 		var P = job.P, acc = P.get("acc") || "", part = P.get("part");
@@ -2910,26 +2909,25 @@ var jobs = {
 				job.send({ k: "sum", d: DLRPV.summary(h.d, saved && saved.g, f), stale: h.stale ? 1 : 0, miss: h.failed ? 1 : undefined, total: sel.length, dcs: 1 }, 0);
 				// (c=1: the items kept of these matches before the rows, so that those are drawn with them; the ones not
 				// kept are asked for right away, and go out with this job if they come before it ends)
-				var short = P.get("c") === "1" && P.get("b") === "1", rowIds = sel.slice(from, from + n).map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean);
+				var withItems = P.get("b") === "1", short = withItems && P.get("c") === "1", page = sel.slice(from, from + n);
+				var rowIds = page.map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean), kept = withItems ? DLRPV.keptBuilds(acc, rowIds, true) : null;
 				if (short) {
-					var kept = DLRPV.keptBuilds(acc, rowIds, true);
 					job.sendItems(DLRPV.itemList(acc, rowIds, kept), 0);
 					DLRPV.ahead(acc, rowIds.filter(function (id) { return !kept[id]; }), function (ids, out) {
 						DLRPV.packItems(DLRPV.itemList(acc, ids, out), MAX_MESSAGE - 60).reverse().forEach(function (d) { job.sendAhead(d); });
 					});
 				}
 				// (after the rows: those are what is waited for)
-				job.sendList("rows", sel.slice(from, from + n).map(function (m) { return DLRPV.row(m, st); }), 0, { from: from, total: sel.length });
+				job.sendList("rows", page.map(function (m) { return DLRPV.row(m, st); }), 0, { from: from, total: sel.length });
 				// (b=1: the items kept of these matches right with them, nothing to ask or wait for)
-				if (P.get("b") === "1" && !short) {
-					var here = DLRPV.keptBuilds(acc, sel.slice(from, from + n).map(function (m) { return m[DLRPV.M.id]; }).filter(Boolean), true);
-					job.sendMap("mv", DLRPV.mvps(acc, Object.keys(here)), 0);
-					job.sendMap("b", here, 0);
+				if (withItems && !short) {
+					job.sendMap("mv", DLRPV.mvps(acc, Object.keys(kept)), 0);
+					job.sendMap("b", kept, 0);
 				}
 				job.sendList("dc", dc, 1, { n: dc.length });
 			}, fail);
 		} else if (part === "b") {
-			var ids = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 20);
+			var ids = accounts(job, "ids").slice(0, 20);
 			// (k "mv" first: the matches the player was an MVP or key player of, id -> 1, 2 or 3)
 			// (the kept ones go out before the others are asked for)
 			var bad = null, sent = {};
@@ -2956,7 +2954,7 @@ var jobs = {
 		} else if (part === "one") {
 			// matches the answer above lacks, looked for one by one: each is sent as it comes, with its numbers
 			// (k "x": id -> [k, d, a, souls])
-			var lack = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 20);
+			var lack = accounts(job, "ids").slice(0, 20);
 			DLRPV.moreBuilds(acc, lack, function (b, x, v) {
 				job.sendMap("mv", v, 0);
 				job.sendMap("b", b, 0);
@@ -2964,7 +2962,7 @@ var jobs = {
 			}).then(function () { job.send({ k: "done" }, 1); }).catch(fail);
 		} else if (part === "items") {
 			// the shop's cards of some items (part=items&lang=&ids=)
-			var iids = String(P.get("ids") || "").split(",").filter(function (x) { return /^\d+$/.test(x); }).slice(0, 60);
+			var iids = accounts(job, "ids").slice(0, 60);
 			DLRPV.itemCards(P.get("lang") || "", iids).then(function (out) { job.sendMap("it", out, 1); }, fail);
 		} else if (part === "heroes") {
 			both(function (old) { return DLRPV.heroStats(acc, P.get("season") || "all", P.get("mode") || "", old); }, function (rows, fin) {
@@ -3056,15 +3054,13 @@ var jobs = {
 		var all = Object.keys(sides).sort();
 		if (!all.length) return job.send({ k: "party", d: [] }, 1);
 		var key = PARTY_PREFIX + f.slice().sort().join(".") + "_" + e.slice().sort().join(".");
-		try {
-			var c = JSON.parse(localStorage.getItem(key) || "null");
-			if (c && Date.now() - c.at < (c.part ? PARTY_PART_MS : PARTY_KEEP_MS)) return job.send({ k: "party", d: c.g }, 1);
-		} catch (x) { }
+		var c = readKept(key, PARTY_KEEP_MS);
+		if (c && (!c.part || Date.now() - c.at < PARTY_PART_MS)) return job.send({ k: "party", d: c.g }, 1);
 		job.send({ k: "hi" }, 0);
 		friendLists(all)
 			.then(function (r) {
 				var groups = friendGroups(r.list, sides);
-				DLRPage.put(key, JSON.stringify({ at: Date.now(), g: groups, part: r.part }));
+				DLRPage.write(key, { g: groups, part: r.part });
 				job.send({ k: "party", d: groups }, 1);
 			})
 			.catch(function (err) { job.send({ k: "e", e: String(err) }, 1); });
@@ -3085,20 +3081,23 @@ var jobs = {
 
 	// every badge this browser keeps, most recently seen first, as "account:badge:age in minutes" lists: a screen
 	// of the game that just came up knows all of them at once. With since (a time), only the badges looked up from
-	// then on: a screen catching up with what other screens looked up meanwhile. Accounts in accs are looked up fresh.
+	// then on: a screen catching up with what other screens looked up meanwhile. Accounts in accs are looked up fresh;
+	// what is kept of them goes out first, however old.
 	allbadges: function (job) {
-		var items = [], accs = accounts(job), since = Number(job.P.get("since")) || 0;
-		// (gm=1: the match counts the game showed, see keepOwn)
-		if (job.P.get("gm") === "1") ownParts().forEach(function (d) { job.send({ k: "own", d: d }, 0); });
+		var items = [], accs = accounts(job), since = Number(job.P.get("since")) || 0, asked = {};
+		accs.forEach(function (a) { asked[a] = 1; });
 		// mod builds with settings (sz=2) get them along with the badges
 		if (Number(job.P.get("sz")) >= 2) job.send(cfgMessage(), 0);
 		storedKeys(BADGE_PREFIX).forEach(function (acc) {
 			var e = storedBadge(acc);
-			if (e && e[1] >= since) items.push(keptBadge(job, acc, e));
+			if (e && (e[1] >= since || asked[acc])) items.push(keptBadge(job, acc, e));
 		});
-		items.sort(function (a, b) { return a[2] - b[2]; });
-		var parts = badgeLists(items), last = accs.length ? -1 : parts.length - 1;
-		parts.forEach(function (d, i) { job.send({ k: "b", d: d }, i === last ? 1 : 0); });
+		items.sort(function (a, b) { return (asked[b[0]] || 0) - (asked[a[0]] || 0) || a[2] - b[2]; });
+		// (gm=1: the match counts the game showed, see keepOwn; after the badges: a full list of them takes 0.3 s)
+		var parts = badgeLists(items).map(function (d) { return { k: "b", d: d }; });
+		if (job.P.get("gm") === "1") ownParts().forEach(function (d) { parts.push({ k: "own", d: d }); });
+		var last = accs.length ? -1 : parts.length - 1;
+		parts.forEach(function (d, i) { job.send(d, i === last ? 1 : 0); });
 		if (accs.length) freshRanks(job, accs);
 		else if (!parts.length) job.send({ k: "done" }, 1);
 		// (this job comes again and again while the game runs)
@@ -3132,17 +3131,9 @@ function keepOwn(text) {
 	DLRPage.put(OWN_KEY, JSON.stringify(m), true);
 }
 function ownParts() {
-	var m = ownKept(), out = [], text = "";
-	Object.keys(m).sort(function (a, b) { return m[b][2] - m[a][2]; }).forEach(function (a) {
-		var x = a + ":" + m[a][0] + ":" + m[a][1];
-		if (text && text.length + x.length > MAX_MESSAGE - 60) {
-			out.push(text);
-			text = "";
-		}
-		text += (text ? "," : "") + x;
-	});
-	if (text) out.push(text);
-	return out;
+	var m = ownKept();
+	return joinParts(Object.keys(m).sort(function (a, b) { return m[b][2] - m[a][2]; })
+		.map(function (a) { return a + ":" + m[a][0] + ":" + m[a][1]; }), MAX_MESSAGE - 60);
 }
 // (nothing to do but to take what came along)
 jobs.own = function (job) { job.send({ k: "done" }, 1); };
